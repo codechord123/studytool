@@ -21,6 +21,7 @@ import {
 } from "@/lib/solid3d";
 import CubeNetQuiz from "@/components/CubeNetQuiz";
 import SolidQuiz from "@/components/SolidQuiz";
+import CuboidLab from "@/components/CuboidLab";
 
 type Mode = "view" | "stack" | "net" | "section";
 
@@ -70,6 +71,14 @@ export default function SolidCanvas() {
   const [netQuiz, setNetQuiz] = useState(false);
   const [cutY, setCutY] = useState(0); // 단면 자르기 높이(-1..1 비율)
   const [solidQuiz, setSolidQuiz] = useState(false);
+  const [lab, setLab] = useState(false); // 📦 5-2 직육면체 학습실
+  // /3d?lab=cuboid 로 바로 열기 (평면 화면의 학습 예시에서 연결)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("lab") === "cuboid") {
+      setLab(true);
+      setAuto(false);
+    }
+  }, []);
 
   const color = COLORS[0];
   const solid = SOLIDS.find((s) => s.id === solidId)!;
@@ -341,6 +350,16 @@ export default function SolidCanvas() {
           <button onClick={() => setMode("stack")} className={seg(mode === "stack")} title="쌓기나무">🧊<span className="hidden sm:inline"> 쌓기나무</span></button>
           <button onClick={() => setMode("net")} className={seg(mode === "net")} title="전개도">📄<span className="hidden sm:inline"> 전개도</span></button>
           <button onClick={() => setMode("section")} className={seg(mode === "section")} title="단면">✂️<span className="hidden sm:inline"> 단면</span></button>
+          <button
+            onClick={() => {
+              setLab(true);
+              setAuto(false);
+            }}
+            className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-bold text-white shadow hover:bg-amber-600"
+            title="5학년 2학기 「직육면체」 단원 학습실"
+          >
+            📦<span className="hidden sm:inline"> 직육면체 단원</span>
+          </button>
           <button onClick={() => setSolidQuiz(true)} className="rounded-lg bg-rose-500 px-3 py-1.5 text-sm font-bold text-white hover:bg-rose-600" title="퀴즈">❓<span className="hidden sm:inline"> 퀴즈</span></button>
         </div>
       </div>
@@ -512,6 +531,14 @@ export default function SolidCanvas() {
 
       {netQuiz && <CubeNetQuiz onClose={() => setNetQuiz(false)} />}
       {solidQuiz && <SolidQuiz onClose={() => setSolidQuiz(false)} />}
+      {lab && (
+        <CuboidLab
+          onExit={() => {
+            setLab(false);
+            if (window.location.search) window.history.replaceState(null, "", "/3d");
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,824 @@
+"use client";
+
+// 직육면체 단원용 그림들 — 돌려 보는 직육면체 · 펼친 전개도 · 접히는 전개도 · 모눈 전개도 그리기
+import { useEffect, useRef, useState } from "react";
+import { V3, v, rotate, cross, sub, dot, norm } from "@/lib/solid3d";
+import {
+  Dims,
+  CFACES,
+  CEDGES,
+  VNAMES,
+  DIM_LABEL_EDGES,
+  axisLen,
+  cuboidVerts,
+  faceNormal,
+  visibility,
+  NetFace,
+  NetInfo,
+  Rect,
+  foldFace,
+  foldPoint,
+  rectCorners,
+  Cell,
+} from "@/lib/cuboid";
+
+// ---------- 공용 ----------
+export function shade(hex: string, f: number) {
+  const h = hex.replace("#", "");
+  const c = (i: number) => Math.max(0, Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * f)));
+  return `rgb(${c(0)},${c(2)},${c(4)})`;
+}
+export function alphaHex(hex: string, a: number) {
+  const h = hex.replace("#", "");
+  return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
+}
+// 부모 크기에 맞춘 고해상도 캔버스
+function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, deps: unknown[]) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current?.parentElement;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setSize({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv || !size.w || !size.h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(size.w * dpr);
+    cv.height = Math.round(size.h * dpr);
+    const ctx = cv.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.w, size.h);
+    draw(ctx, size.w, size.h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size, ...deps]);
+  return { ref, size };
+}
+// 끌기(돌리기)와 탭(누르기)을 구분
+function useDragTap(opts: { onDrag?: (dx: number, dy: number) => void; onTap?: (x: number, y: number) => void; onHover?: (x: number, y: number) => void }) {
+  const st = useRef<{ x: number; y: number; lx: number; ly: number; moved: boolean } | null>(null);
+  const local = (e: React.PointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      const p = local(e);
+      st.current = { x: p.x, y: p.y, lx: p.x, ly: p.y, moved: false };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const p = local(e);
+      const s = st.current;
+      if (!s) {
+        opts.onHover?.(p.x, p.y);
+        return;
+      }
+      if (!s.moved && Math.hypot(p.x - s.x, p.y - s.y) > 6) s.moved = true;
+      if (s.moved && opts.onDrag) opts.onDrag(p.x - s.lx, p.y - s.ly);
+      s.lx = p.x;
+      s.ly = p.y;
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      const s = st.current;
+      st.current = null;
+      if (s && !s.moved) {
+        const p = local(e);
+        opts.onTap?.(p.x, p.y);
+      }
+    },
+    onPointerLeave: () => {
+      if (!st.current) opts.onHover?.(-1, -1);
+    },
+  };
+}
+const segDist = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const L2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+};
+const inPoly = (x: number, y: number, P: { x: number; y: number }[]) => {
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    if (P[i].y > y !== P[j].y > y && x < ((P[j].x - P[i].x) * (y - P[i].y)) / (P[j].y - P[i].y) + P[i].x) inside = !inside;
+  }
+  return inside;
+};
+function pill(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, fg = "#ffffff", size = 13) {
+  ctx.font = `bold ${size}px sans-serif`;
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2 - 6, y - size * 0.8, w + 12, size * 1.6, size * 0.8);
+  ctx.fill();
+  if (bg === "#ffffff") {
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.fillStyle = fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y + 0.5);
+  ctx.textAlign = "start";
+  ctx.textBaseline = "alphabetic";
+}
+
+// ---------- 돌려 보는 직육면체 ----------
+export type CPick = { kind: "face" | "edge" | "vert"; i: number };
+export type EdgeStyle = { color: string; width?: number; dash?: number[] } | null;
+const AXIS_SHADE = [0.86, 1.06, 0.96]; // 옆·위·앞 밝기(돌려도 일정한 만화풍 음영)
+export const BASE_FACE = "#f6deb0"; // 상자(골판지) 느낌
+
+function projectCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, zoom = 1) {
+  const V = cuboidVerts(d);
+  const diag = Math.hypot(d.a, d.b, d.c);
+  const s = (Math.min(w, h) / (diag * 1.32)) * zoom;
+  const cx = w / 2;
+  const cy = h / 2;
+  const proj = (p: V3) => {
+    const r = rotate(p, yaw, pitch);
+    return { x: cx + r.x * s, y: cy - r.y * s, z: r.z };
+  };
+  return { V, P: V.map(proj), proj, s, cx, cy };
+}
+export function pickCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, x: number, y: number, kinds: CPick["kind"][], zoom = 1): CPick | null {
+  const { P } = projectCuboid(d, yaw, pitch, w, h, zoom);
+  const vis = visibility(yaw, pitch);
+  if (kinds.includes("vert")) {
+    let best = -1;
+    let bd = 18;
+    P.forEach((p, i) => {
+      const dd = Math.hypot(p.x - x, p.y - y) + (vis.vert[i] ? 0 : 6);
+      if (dd < bd) {
+        bd = dd;
+        best = i;
+      }
+    });
+    if (best >= 0) return { kind: "vert", i: best };
+  }
+  if (kinds.includes("edge")) {
+    let best = -1;
+    let bd = 13;
+    CEDGES.forEach((e, i) => {
+      const dd = segDist(x, y, P[e.i].x, P[e.i].y, P[e.j].x, P[e.j].y) + (vis.edge[i] ? 0 : 5);
+      if (dd < bd) {
+        bd = dd;
+        best = i;
+      }
+    });
+    if (best >= 0) return { kind: "edge", i: best };
+  }
+  if (kinds.includes("face")) {
+    const hit = CFACES.map((f, i) => ({ i, z: f.vi.reduce((s, k) => s + P[k].z, 0) / 4, inside: vis.face[i] && inPoly(x, y, f.vi.map((k) => P[k])) }))
+      .filter((q) => q.inside)
+      .sort((p, q) => q.z - p.z)[0];
+    if (hit) return { kind: "face", i: hit.i };
+  }
+  return null;
+}
+
+export type CuboidViewProps = {
+  dims: Dims;
+  yaw: number;
+  pitch: number;
+  onView?: (yaw: number, pitch: number) => void;
+  look: "solid" | "sketch" | "wire"; // 색칠 모형 · 겨냥도 · 겨냥도 완성하기(모서리만)
+  names?: boolean;
+  dimLabels?: boolean;
+  showHidden?: boolean;
+  dots?: boolean;
+  faceFill?: (string | null)[];
+  translucent?: boolean;
+  edgeStyle?: EdgeStyle[];
+  vertColor?: (string | null)[];
+  badges?: { at: V3; text: string; color: string }[];
+  extend?: number[];
+  rightAngles?: [number, number][];
+  faceTags?: { fi: number; text: string; color: string }[];
+  pickKinds?: CPick["kind"][];
+  onPick?: (p: CPick | null) => void;
+  zoom?: number;
+};
+export function CuboidView(props: CuboidViewProps) {
+  const { dims, yaw, pitch, look } = props;
+  const { ref, size } = useCanvas(
+    (ctx, w, h) => {
+      const { V, P, proj, s } = projectCuboid(dims, yaw, pitch, w, h, props.zoom);
+      const vis = visibility(yaw, pitch);
+      const C = proj(v(0, 0, 0));
+      const polyPath = (pts: { x: number; y: number }[]) => {
+        ctx.beginPath();
+        pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+      };
+      // 면: 보이는 면은 불투명하게. 색이 칠해진 '보이지 않는 면'은 뒤에서 섞이지 않도록
+      // 나중에 옅은 색 + 굵은 점선 테두리로 위에 얹어 보여 줘요
+      const hiddenMarks: number[] = [];
+      for (let fi = 0; fi < CFACES.length; fi++) {
+        const f = CFACES[fi];
+        const over = props.faceFill?.[fi] ?? null;
+        const pts = f.vi.map((k) => P[k]);
+        if (look === "wire") continue;
+        if (!vis.face[fi]) {
+          if (over && (props.translucent || look === "sketch")) hiddenMarks.push(fi);
+          continue;
+        }
+        polyPath(pts);
+        ctx.fillStyle = look === "sketch" ? (over ? alphaHex(over, 0.55) : "rgba(255,255,255,0.92)") : shade(over ?? BASE_FACE, AXIS_SHADE[f.axis]);
+        ctx.fill();
+      }
+      for (const fi of hiddenMarks) {
+        const over = props.faceFill![fi]!;
+        polyPath(CFACES[fi].vi.map((k) => P[k]));
+        ctx.fillStyle = alphaHex(over, 0.2);
+        ctx.fill();
+        ctx.setLineDash([9, 6]);
+        ctx.strokeStyle = over;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 늘여 보기: 면을 그 평면에서 크게 늘인 모습
+      for (const fi of props.extend ?? []) {
+        const f = CFACES[fi];
+        const cen = f.vi.reduce((acc, k) => v(acc.x + V[k].x / 4, acc.y + V[k].y / 4, acc.z + V[k].z / 4), v(0, 0, 0));
+        const big = f.vi.map((k) => proj(v(cen.x + (V[k].x - cen.x) * 2.6, cen.y + (V[k].y - cen.y) * 2.6, cen.z + (V[k].z - cen.z) * 2.6)));
+        polyPath(big);
+        ctx.fillStyle = "rgba(37,99,235,0.10)";
+        ctx.fill();
+        ctx.setLineDash([7, 5]);
+        ctx.strokeStyle = "rgba(37,99,235,0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 모서리
+      CEDGES.forEach((e, i) => {
+        const a = P[e.i];
+        const b = P[e.j];
+        const o = props.edgeStyle?.[i] ?? null;
+        let color = "#0f172a";
+        let width = 2.6;
+        let dash: number[] = [];
+        if (look === "wire") {
+          color = "#cbd5e1";
+          width = 2;
+          dash = [3, 4];
+        } else if (!vis.edge[i]) {
+          if (!(props.showHidden || look === "sketch")) {
+            if (!o) return;
+          }
+          color = "#64748b";
+          width = 2;
+          dash = [7, 6];
+        }
+        if (o) {
+          color = o.color;
+          width = o.width ?? width;
+          dash = o.dash ?? dash;
+        }
+        ctx.setLineDash(dash);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineCap = "butt";
+      });
+      // 직각 표시 (두 면이 만나는 모서리 가운데)
+      for (const [fa, fb] of props.rightAngles ?? []) {
+        const ei = CEDGES.findIndex((e) => e.faces.includes(fa) && e.faces.includes(fb));
+        if (ei < 0 || !vis.face[fa] || !vis.face[fb]) continue; // 두 면이 다 보일 때만 └ 표시
+        const e = CEDGES[ei];
+        const M = v((V[e.i].x + V[e.j].x) / 2, (V[e.i].y + V[e.j].y) / 2, (V[e.i].z + V[e.j].z) / 2);
+        const ctr = (fi: number) => CFACES[fi].vi.reduce((acc, k) => v(acc.x + V[k].x / 4, acc.y + V[k].y / 4, acc.z + V[k].z / 4), v(0, 0, 0));
+        const L = Math.min(dims.a, dims.b, dims.c) * 0.22;
+        const da = norm(sub(ctr(fa), M));
+        const db = norm(sub(ctr(fb), M));
+        const p1 = proj(v(M.x + da.x * L, M.y + da.y * L, M.z + da.z * L));
+        const p2 = proj(v(M.x + (da.x + db.x) * L, M.y + (da.y + db.y) * L, M.z + (da.z + db.z) * L));
+        const p3 = proj(v(M.x + db.x * L, M.y + db.y * L, M.z + db.z * L));
+        ctx.strokeStyle = vis.edge[ei] ? "#b91c1c" : "rgba(185,28,28,0.55)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.stroke();
+      }
+      // 꼭짓점
+      P.forEach((p, i) => {
+        const col = props.vertColor?.[i] ?? null;
+        if (!col && !props.dots) return;
+        if (!col && !vis.vert[i] && !(props.showHidden || look === "sketch")) return;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, col ? 7 : 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = col ?? (vis.vert[i] ? "#0f172a" : "#94a3b8");
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      });
+      // 꼭짓점 이름
+      if (props.names) {
+        P.forEach((p, i) => {
+          const dx = p.x - C.x;
+          const dy = p.y - C.y;
+          const L = Math.hypot(dx, dy) || 1;
+          const x = p.x + (dx / L) * 17;
+          const y = p.y + (dy / L) * 17;
+          ctx.font = "bold 16px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "rgba(255,255,255,0.95)";
+          ctx.strokeText(VNAMES[i], x, y);
+          ctx.fillStyle = props.vertColor?.[i] ?? (vis.vert[i] ? "#0f172a" : "#94a3b8");
+          ctx.fillText(VNAMES[i], x, y);
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        });
+      }
+      // 길이 (가로 ㅁㅂ · 세로 ㅂㅅ · 높이 ㄴㅂ)
+      if (props.dimLabels) {
+        DIM_LABEL_EDGES.forEach((ei) => {
+          const e = CEDGES[ei];
+          const a = P[e.i];
+          const b = P[e.j];
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          let nx = -(b.y - a.y);
+          let ny = b.x - a.x;
+          const L = Math.hypot(nx, ny) || 1;
+          nx /= L;
+          ny /= L;
+          if ((mx - C.x) * nx + (my - C.y) * ny < 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+          pill(ctx, mx + nx * 20, my + ny * 20, `${axisLen(dims, e.axis)}cm`, "#ffffff", "#0f172a", 14);
+        });
+      }
+      for (const tg of props.faceTags ?? []) {
+        const f = CFACES[tg.fi];
+        const c3 = f.vi.reduce((acc, k) => v(acc.x + V[k].x / 4, acc.y + V[k].y / 4, acc.z + V[k].z / 4), v(0, 0, 0));
+        const pc = proj(c3);
+        pill(ctx, pc.x, pc.y, tg.text, tg.color, "#ffffff", 13);
+      }
+      for (const bd of props.badges ?? []) {
+        const p = proj(bd.at);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
+        ctx.fillStyle = bd.color;
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(bd.text, p.x, p.y + 0.5);
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
+      }
+      void s;
+    },
+    [dims, yaw, pitch, look, props.names, props.dimLabels, props.showHidden, props.dots, props.faceFill, props.translucent, props.edgeStyle, props.vertColor, props.badges, props.extend, props.rightAngles, props.faceTags, props.zoom]
+  );
+  const handlers = useDragTap({
+    onDrag: props.onView ? (dx, dy) => props.onView!(yaw + dx * 0.01, Math.max(-1.45, Math.min(1.45, pitch + dy * 0.01))) : undefined,
+    onTap: (x, y) => props.onPick?.(pickCuboid(dims, yaw, pitch, size.w, size.h, x, y, props.pickKinds ?? [], props.zoom)),
+  });
+  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onView ? "grab" : props.onPick ? "pointer" : "default" }} />;
+}
+// 3D 위치: 면 가운데 · 모서리 가운데 · 꼭짓점 (세어 보기 배지용)
+export function elementCenter(d: Dims, p: CPick): V3 {
+  const V = cuboidVerts(d);
+  if (p.kind === "vert") return V[p.i];
+  if (p.kind === "edge") {
+    const e = CEDGES[p.i];
+    return v((V[e.i].x + V[e.j].x) / 2, (V[e.i].y + V[e.j].y) / 2, (V[e.i].z + V[e.j].z) / 2);
+  }
+  const f = CFACES[p.i];
+  const n = faceNormal(f);
+  const c = f.vi.reduce((acc, k) => v(acc.x + V[k].x / 4, acc.y + V[k].y / 4, acc.z + V[k].z / 4), v(0, 0, 0));
+  return v(c.x + n.x * 0.01, c.y + n.y * 0.01, c.z + n.z * 0.01);
+}
+
+// ---------- 펼친 전개도 (종이처럼) ----------
+export type NPick = { kind: "pt" | "cut" | "hinge" | "face"; i: number };
+export const NET_BASE = "#fdf6e3"; // 종이 느낌
+function netFit(info: { faces: Rect[] }, w: number, h: number, pad = 36) {
+  const W = Math.max(...info.faces.map((f) => f.x + f.w));
+  const H = Math.max(...info.faces.map((f) => f.y + f.h));
+  const s = Math.min((w - pad * 2) / Math.max(W, 0.1), (h - pad * 2) / Math.max(H, 0.1));
+  const ox = (w - W * s) / 2;
+  const oy = (h - H * s) / 2;
+  return { s, P: (x: number, y: number) => ({ x: ox + x * s, y: oy + y * s }) };
+}
+export function NetView2D(props: {
+  info: NetInfo;
+  ptNames?: boolean;
+  faceNames?: boolean;
+  lengths?: boolean;
+  faceFill?: (string | null)[];
+  ptColor?: (string | null)[];
+  cutColor?: (string | null)[];
+  hingeColor?: (string | null)[];
+  onPick?: (p: NPick | null) => void;
+}) {
+  const { info } = props;
+  const { ref, size } = useCanvas(
+    (ctx, w, h) => {
+      const { P } = netFit(info, w, h);
+      info.faces.forEach((f, fi) => {
+        const a = P(f.x, f.y);
+        const b = P(f.x + f.w, f.y + f.h);
+        ctx.fillStyle = props.faceFill?.[fi] ?? NET_BASE;
+        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (props.faceNames) {
+          ctx.font = "bold 18px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = props.faceFill?.[fi] ? "#0f172a" : "#334155";
+          ctx.fillText(info.faceName[fi], (a.x + b.x) / 2, (a.y + b.y) / 2);
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        }
+      });
+      // 접는 선(점선) · 자르는 선(실선)
+      info.hinges.forEach(([p, q], i) => {
+        const a = P(info.pts[p].x, info.pts[p].y);
+        const b = P(info.pts[q].x, info.pts[q].y);
+        const col = props.hingeColor?.[i] ?? null;
+        ctx.setLineDash([7, 6]);
+        ctx.strokeStyle = col ?? "#64748b";
+        ctx.lineWidth = col ? 5 : 2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+      info.cuts.forEach((e, i) => {
+        const a = P(info.pts[e.p].x, info.pts[e.p].y);
+        const b = P(info.pts[e.q].x, info.pts[e.q].y);
+        const col = props.cutColor?.[i] ?? null;
+        ctx.strokeStyle = col ?? "#0f172a";
+        ctx.lineWidth = col ? 6 : 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.lineCap = "butt";
+        if (props.lengths && !col) {
+          // 바깥쪽에 길이
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          const nx = -(b.y - a.y);
+          const ny = b.x - a.x;
+          const L = Math.hypot(nx, ny) || 1;
+          const inside = info.faces.some((f) => {
+            const fa = P(f.x, f.y);
+            const fb = P(f.x + f.w, f.y + f.h);
+            const tx = mx + (nx / L) * 6;
+            const ty = my + (ny / L) * 6;
+            return tx > fa.x && tx < fb.x && ty > fa.y && ty < fb.y;
+          });
+          const sg = inside ? -1 : 1;
+          ctx.font = "bold 11px sans-serif";
+          ctx.fillStyle = "#475569";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`${Math.round(e.len * 10) / 10}`, mx + (nx / L) * 11 * sg, my + (ny / L) * 11 * sg);
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        }
+      });
+      // 점과 이름 (점을 품은 면들의 가운데에서 바깥쪽으로)
+      info.pts.forEach((pt, i) => {
+        const p = P(pt.x, pt.y);
+        const col = props.ptColor?.[i] ?? null;
+        if (col || props.ptNames) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, col ? 7 : 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = col ?? "#0f172a";
+          ctx.fill();
+          if (col) {
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+        if (!props.ptNames) return;
+        const owners = info.faces.filter((f) => pt.x >= f.x - 1e-6 && pt.x <= f.x + f.w + 1e-6 && pt.y >= f.y - 1e-6 && pt.y <= f.y + f.h + 1e-6);
+        let cx = 0;
+        let cy = 0;
+        owners.forEach((f) => {
+          cx += f.x + f.w / 2;
+          cy += f.y + f.h / 2;
+        });
+        cx /= owners.length || 1;
+        cy /= owners.length || 1;
+        let dx = pt.x - cx;
+        let dy = pt.y - cy;
+        const L = Math.hypot(dx, dy) || 1;
+        dx /= L;
+        dy /= L;
+        const x = p.x + dx * 14;
+        const y = p.y + dy * 14;
+        ctx.font = "bold 14px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(255,255,255,0.95)";
+        ctx.strokeText(info.ptName[i], x, y);
+        ctx.fillStyle = col ?? "#0f172a";
+        ctx.fillText(info.ptName[i], x, y);
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
+      });
+    },
+    [info, props.ptNames, props.faceNames, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor]
+  );
+  const handlers = useDragTap({
+    onTap: (x, y) => {
+      if (!props.onPick) return;
+      const { P } = netFit(info, size.w, size.h);
+      let best: NPick | null = null;
+      let bd = 16;
+      info.pts.forEach((pt, i) => {
+        const p = P(pt.x, pt.y);
+        const dd = Math.hypot(p.x - x, p.y - y);
+        if (dd < bd) {
+          bd = dd;
+          best = { kind: "pt", i };
+        }
+      });
+      if (best) return props.onPick(best);
+      bd = 12;
+      info.cuts.forEach((e, i) => {
+        const a = P(info.pts[e.p].x, info.pts[e.p].y);
+        const b = P(info.pts[e.q].x, info.pts[e.q].y);
+        const dd = segDist(x, y, a.x, a.y, b.x, b.y);
+        if (dd < bd) {
+          bd = dd;
+          best = { kind: "cut", i };
+        }
+      });
+      info.hinges.forEach(([p, q], i) => {
+        const a = P(info.pts[p].x, info.pts[p].y);
+        const b = P(info.pts[q].x, info.pts[q].y);
+        const dd = segDist(x, y, a.x, a.y, b.x, b.y);
+        if (dd < bd) {
+          bd = dd;
+          best = { kind: "hinge", i };
+        }
+      });
+      if (best) return props.onPick(best);
+      const fi = info.faces.findIndex((f) => {
+        const a = P(f.x, f.y);
+        const b = P(f.x + f.w, f.y + f.h);
+        return x > a.x && x < b.x && y > a.y && y < b.y;
+      });
+      props.onPick(fi >= 0 ? { kind: "face", i: fi } : null);
+    },
+  });
+  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onPick ? "pointer" : "default" }} />;
+}
+
+// ---------- 접히는 전개도 (3D) ----------
+export const FOLD_VIEW = { yaw: -0.55, pitch: 0.82 };
+export function FoldView3D(props: {
+  faces: NetFace[];
+  t: number;
+  yaw: number;
+  pitch: number;
+  onView?: (yaw: number, pitch: number) => void;
+  faceFill?: (string | null)[];
+  faceName?: string[];
+  points?: { fi: number; x: number; y: number; color: string }[];
+  segs?: { fi: number; a: { x: number; y: number }; b: { x: number; y: number }; color: string }[];
+  red?: number[];
+}) {
+  const { faces, t, yaw, pitch } = props;
+  const { ref } = useCanvas(
+    (ctx, w, h) => {
+      if (!faces.length) return;
+      const W = Math.max(...faces.map((f) => f.x + f.w)) - Math.min(...faces.map((f) => f.x));
+      const H = Math.max(...faces.map((f) => f.y + f.h)) - Math.min(...faces.map((f) => f.y));
+      // 펼쳤을 땐 종이 전체, 다 접으면 상자가 화면에 꽉 차게 — 접는 동안 부드럽게 확대
+      const done = faces.flatMap((_, fi) => foldFace(faces, fi, 1));
+      const ext = (k: "x" | "y" | "z") => Math.max(...done.map((p) => p[k])) - Math.min(...done.map((p) => p[k]));
+      const s0 = Math.min(w, h) / (Math.max(W, H) * 1.45);
+      const s1 = Math.min(w, h) / (Math.hypot(ext("x"), ext("y"), ext("z")) * 1.35);
+      const s = s0 + (Math.max(s0, s1) - s0) * t * t;
+      const F = faces.map((_, fi) => foldFace(faces, fi, t));
+      const all = F.flat();
+      const mid = v(
+        (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2,
+        (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2,
+        (Math.min(...all.map((p) => p.z)) + Math.max(...all.map((p) => p.z))) / 2
+      );
+      const proj = (p: V3) => {
+        const r = rotate(v(p.x - mid.x, p.y - mid.y, p.z - mid.z), yaw, pitch);
+        return { x: w / 2 + r.x * s, y: h / 2 - r.y * s, z: r.z };
+      };
+      // 바닥 그림자(펼친 종이가 놓인 책상)
+      const L = norm(v(-0.3, 0.8, 0.5));
+      const list = F.map((pts, fi) => {
+        const n = norm(cross(sub(pts[3], pts[0]), sub(pts[1], pts[0])));
+        const nr = rotate(n, yaw, pitch);
+        const pr = pts.map(proj);
+        return { fi, pr, z: pr.reduce((acc, p) => acc + p.z, 0) / 4, front: nr.z > 0, light: 0.8 + 0.25 * Math.abs(dot(n, L)) };
+      }).sort((p, q) => p.z - q.z);
+      const red = new Set(props.red ?? []);
+      for (const d of list) {
+        ctx.beginPath();
+        d.pr.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        const base = red.has(d.fi) ? "#fca5a5" : props.faceFill?.[d.fi] ?? NET_BASE;
+        ctx.fillStyle = shade(base.startsWith("#") ? base : NET_BASE, d.front ? d.light : d.light * 0.78);
+        ctx.globalAlpha = 0.93;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = red.has(d.fi) ? "#dc2626" : "rgba(15,23,42,0.75)";
+        ctx.lineWidth = red.has(d.fi) ? 2.5 : 1.6;
+        ctx.stroke();
+        if (props.faceName && d.front) {
+          const cx = d.pr.reduce((acc, p) => acc + p.x, 0) / 4;
+          const cy = d.pr.reduce((acc, p) => acc + p.y, 0) / 4;
+          ctx.font = "bold 15px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#1e293b";
+          ctx.fillText(props.faceName[d.fi], cx, cy);
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        }
+      }
+      for (const sg of props.segs ?? []) {
+        const a = proj(foldPoint(faces, sg.fi, sg.a.x, sg.a.y, t));
+        const b = proj(foldPoint(faces, sg.fi, sg.b.x, sg.b.y, t));
+        ctx.strokeStyle = sg.color;
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.lineCap = "butt";
+      }
+      for (const pt of props.points ?? []) {
+        const p = proj(foldPoint(faces, pt.fi, pt.x, pt.y, t));
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = pt.color;
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    },
+    [faces, t, yaw, pitch, props.faceFill, props.faceName, props.points, props.segs, props.red]
+  );
+  const handlers = useDragTap({
+    onDrag: props.onView ? (dx, dy) => props.onView!(yaw + dx * 0.01, Math.max(-1.45, Math.min(1.45, pitch + dy * 0.01))) : undefined,
+  });
+  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onView ? "grab" : "default" }} />;
+}
+
+// ---------- 모눈 위에 전개도 그리기 ----------
+export function GridEditor(props: {
+  cols: number;
+  rows: number;
+  rects: Rect[];
+  piece: { w: number; h: number } | null;
+  fills?: string[];
+  names?: string[];
+  onPlace: (r: Rect) => void;
+  onRemove: (i: number) => void;
+}) {
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const fit = (w: number, h: number) => {
+    const pad = 14;
+    const s = Math.floor(Math.min((w - pad * 2) / props.cols, (h - pad * 2) / props.rows));
+    const ox = Math.round((w - s * props.cols) / 2);
+    const oy = Math.round((h - s * props.rows) / 2);
+    return { s, ox, oy };
+  };
+  const cellAt = (w: number, h: number, x: number, y: number) => {
+    const { s, ox, oy } = fit(w, h);
+    const cx = Math.floor((x - ox) / s);
+    const cy = Math.floor((y - oy) / s);
+    if (cx < 0 || cy < 0 || cx >= props.cols || cy >= props.rows) return null;
+    return { x: cx, y: cy };
+  };
+  const ghostAt = (c: { x: number; y: number }) =>
+    props.piece ? { x: Math.min(c.x, props.cols - props.piece.w), y: Math.min(c.y, props.rows - props.piece.h), w: props.piece.w, h: props.piece.h } : null;
+  const { ref, size } = useCanvas(
+    (ctx, w, h) => {
+      const { s, ox, oy } = fit(w, h);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(ox, oy, s * props.cols, s * props.rows);
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= props.cols; i++) {
+        ctx.beginPath();
+        ctx.moveTo(ox + i * s + 0.5, oy);
+        ctx.lineTo(ox + i * s + 0.5, oy + s * props.rows);
+        ctx.stroke();
+      }
+      for (let j = 0; j <= props.rows; j++) {
+        ctx.beginPath();
+        ctx.moveTo(ox, oy + j * s + 0.5);
+        ctx.lineTo(ox + s * props.cols, oy + j * s + 0.5);
+        ctx.stroke();
+      }
+      props.rects.forEach((r, i) => {
+        ctx.fillStyle = props.fills?.[i] ?? "#bae6fd";
+        ctx.fillRect(ox + r.x * s, oy + r.y * s, r.w * s, r.h * s);
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(ox + r.x * s, oy + r.y * s, r.w * s, r.h * s);
+        if (props.names?.[i]) {
+          ctx.font = `bold ${Math.max(12, Math.min(18, s * 0.6))}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#1e293b";
+          ctx.fillText(props.names[i], ox + (r.x + r.w / 2) * s, oy + (r.y + r.h / 2) * s);
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        }
+      });
+      const g = hover ? ghostAt(hover) : null;
+      if (g && !props.rects.some((r) => r.x <= hover!.x && hover!.x < r.x + r.w && r.y <= hover!.y && hover!.y < r.y + r.h)) {
+        ctx.fillStyle = "rgba(99,102,241,0.25)";
+        ctx.fillRect(ox + g.x * s, oy + g.y * s, g.w * s, g.h * s);
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#6366f1";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(ox + g.x * s, oy + g.y * s, g.w * s, g.h * s);
+        ctx.setLineDash([]);
+      }
+    },
+    [props.cols, props.rows, props.rects, props.piece, props.fills, props.names, hover]
+  );
+  const handlers = useDragTap({
+    onHover: (x, y) => setHover(x < 0 ? null : cellAt(size.w, size.h, x, y)),
+    onTap: (x, y) => {
+      const c = cellAt(size.w, size.h, x, y);
+      if (!c) return;
+      const hit = props.rects.findIndex((r) => r.x <= c.x && c.x < r.x + r.w && r.y <= c.y && c.y < r.y + r.h);
+      if (hit >= 0) return props.onRemove(hit);
+      const g = ghostAt(c);
+      if (g) props.onPlace(g);
+    },
+  });
+  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: "crosshair" }} />;
+}
+
+// ---------- 작은 그림 (전개도 고르기·찾은 전개도) ----------
+export function CellsThumb({ cells, size = 54, color = "#6366f1" }: { cells: Cell[]; size?: number; color?: string }) {
+  const W = Math.max(...cells.map((c) => c[0])) + 1;
+  const H = Math.max(...cells.map((c) => c[1])) + 1;
+  const s = Math.min((size - 4) / W, (size - 4) / H);
+  const ox = (size - W * s) / 2;
+  const oy = (size - H * s) / 2;
+  return (
+    <svg width={size} height={size} aria-hidden>
+      {cells.map(([x, y], i) => (
+        <rect key={i} x={ox + x * s} y={oy + y * s} width={s - 1} height={s - 1} rx={1} fill={color} />
+      ))}
+    </svg>
+  );
+}
+export function RectsThumb({ rects, size = 54, color = "#10b981" }: { rects: Rect[]; size?: number; color?: string }) {
+  const minX = Math.min(...rects.map((r) => r.x));
+  const minY = Math.min(...rects.map((r) => r.y));
+  const W = Math.max(...rects.map((r) => r.x + r.w)) - minX;
+  const H = Math.max(...rects.map((r) => r.y + r.h)) - minY;
+  const s = Math.min((size - 4) / W, (size - 4) / H);
+  const ox = (size - W * s) / 2;
+  const oy = (size - H * s) / 2;
+  return (
+    <svg width={size} height={size} aria-hidden>
+      {rects.map((r, i) => (
+        <rect key={i} x={ox + (r.x - minX) * s} y={oy + (r.y - minY) * s} width={r.w * s - 1} height={r.h * s - 1} rx={1} fill={color} />
+      ))}
+    </svg>
+  );
+}
+export { rectCorners };

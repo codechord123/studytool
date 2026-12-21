@@ -8201,6 +8201,16 @@ export default function PolygonCanvas() {
               <span className="text-[10px] font-bold text-violet-500">찾기·축 긋기·중심 찍기</span>
             </button>
           </div>
+          <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+            <div className="mb-1 text-sm font-extrabold text-amber-900">📦 직육면체 (5-2 5단원)</div>
+            <div className="mb-2 text-xs text-amber-800">면·모서리·꼭짓점, 평행한 면·수직인 면, 겨냥도, 전개도 그리기까지 — 입체 화면에서 열려요.</div>
+            <a
+              href="/3d?lab=cuboid"
+              className="flex w-full items-center gap-2 rounded-lg bg-amber-500 px-3 py-2.5 text-left text-sm font-bold text-white shadow hover:bg-amber-600"
+            >
+              <span className="flex-1">▶ 직육면체 학습실 열기 (①~⑥)</span>
+            </a>
+          </div>
           <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-3">
             <div className="mb-1 text-sm font-extrabold text-emerald-900">🧪 직접 만드는 공식 (탐구)</div>
             <div className="mb-2 text-xs text-emerald-700">도형을 직접 돌리고 붙여 공식을 스스로 발견해요.</div>

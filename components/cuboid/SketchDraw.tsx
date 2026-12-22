@@ -204,14 +204,14 @@ export default function SketchDraw({ wide, head }: { wide: boolean; head: React.
               다 그리면 그림 아래의 <b className="text-emerald-700">✓ 확인</b>을 눌러요.
             </div>
           </Card>
-          <div className="mb-2 flex items-center justify-between gap-2 text-[12px] font-bold text-slate-500">
-            <span>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] font-bold text-slate-500">
+            <span className="whitespace-nowrap">
               ✏️ 모서리 {merged.length} / 12{" "}
               <span className="font-semibold text-slate-400">
                 (실선 {nSolid} · 점선 {nDash})
               </span>
             </span>
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 whitespace-nowrap">
               {stars > 0 && <span className="text-amber-600">⭐ 완성 {stars}개</span>}
               {level < 4 && !solved && (
                 <button onClick={() => start(level)} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-600">

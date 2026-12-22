@@ -2,7 +2,7 @@
 
 // 📦 직육면체 학습실 — 5학년 2학기 「직육면체」 단원을 차시 순서대로
 //  ① 직육면체와 정육면체 ② 평행한 면·수직인 면 ③ 겨냥도 ④ 전개도 ⑤ 전개도 그리기 ⑥ 확인 문제
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dims,
   CFACES,
@@ -45,6 +45,9 @@ import {
 import { useWide, useFold, Chip, Toggle, Goal, Card, DimSliders, ViewReset, Split, Pane, FoldControls } from "@/components/cuboid/ui";
 import NetExplorer from "@/components/cuboid/NetExplorer";
 import MeasureLab from "@/components/solid/MeasureLab";
+import SketchDraw from "@/components/cuboid/SketchDraw";
+import { DrawBoard, DrawTools, DrawTool } from "@/components/cuboid/DrawBoard";
+import { EdgeMap, NetCheck, Pt, checkNetDrawing, edgeSegs, pickUnit, rectsToEdges, standardNetRects, unitKeys } from "@/lib/drawcheck";
 
 type Tab = "parts" | "props" | "sketch" | "net" | "draw" | "quiz" | "measure";
 const TABS: { id: Tab; no: string; label: string }[] = [
@@ -89,7 +92,7 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
   const [extend, setExtend] = useState(false);
   const [game, setGame] = useState<{ round: number; ask: "par" | "perp"; target: number; score: number; fb: string | null; ok: boolean | null } | null>(null);
   // ③ 겨냥도
-  const [sketchMode, setSketchMode] = useState<"see" | "make">("see");
+  const [sketchMode, setSketchMode] = useState<"see" | "make" | "draw">("see");
   const [mk, setMk] = useState<{ dims: Dims; yaw: number; pitch: number; given: boolean[]; marks: number[]; checked: boolean } | null>(null);
 
   const switchTab = (t: Tab) => {
@@ -231,6 +234,30 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
   const mkResult = mk && mkVis ? CEDGES.filter((_, i) => !mk.given[i] && mk.marks[i] === (mkVis.edge[i] ? 1 : 2)).length : 0;
   const mkTotal = mk ? mk.given.filter((g) => !g).length : 0;
 
+  // ③ 겨냥도: 보기 · 완성하기(모서리 누르기) · 직접 그리기(점종이)
+  const sketchHead = (
+    <>
+      <Goal>직육면체의 모양을 잘 알 수 있도록 나타낸 그림을 겨냥도라고 해요.</Goal>
+      <div className="mb-2.5 flex flex-wrap gap-1">
+        <Chip on={sketchMode === "see"} onClick={() => setSketchMode("see")}>
+          👀 보기
+        </Chip>
+        <Chip
+          on={sketchMode === "make"}
+          onClick={() => {
+            setSketchMode("make");
+            if (!mk) newSketchProblem();
+          }}
+        >
+          👆 완성하기
+        </Chip>
+        <Chip on={sketchMode === "draw"} onClick={() => setSketchMode("draw")}>
+          ✏️ 직접 그리기
+        </Chip>
+      </div>
+    </>
+  );
+
   // ---------- 화면 ----------
   const stage = (() => {
     if (tab === "parts")
@@ -284,6 +311,7 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
         />
       );
     if (tab === "sketch") {
+      if (sketchMode === "draw") return <SketchDraw wide={wide} head={sketchHead} />;
       if (sketchMode === "make" && mk)
         return (
           <CuboidView
@@ -311,7 +339,7 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
   })();
 
   // 전개도·그리기·문제 탭은 자기 패널을 함께 그려요 (NetStage 등)
-  const selfPanel = tab === "net" || tab === "draw" || tab === "quiz" || tab === "measure";
+  const selfPanel = tab === "net" || tab === "draw" || tab === "quiz" || tab === "measure" || (tab === "sketch" && sketchMode === "draw");
 
   const panel = (() => {
     if (tab === "parts") {
@@ -598,21 +626,7 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
       const hiddenVert = vis.vert.findIndex((b) => !b);
       return (
         <>
-          <Goal>직육면체의 모양을 잘 알 수 있도록 나타낸 그림을 겨냥도라고 해요.</Goal>
-          <div className="mb-2.5 flex gap-1">
-            <Chip on={sketchMode === "see"} onClick={() => setSketchMode("see")}>
-              👀 겨냥도 보기
-            </Chip>
-            <Chip
-              on={sketchMode === "make"}
-              onClick={() => {
-                setSketchMode("make");
-                if (!mk) newSketchProblem();
-              }}
-            >
-              ✏️ 겨냥도 완성하기
-            </Chip>
-          </div>
+          {sketchHead}
           <Card tone="amber" title="겨냥도 그리는 방법">
             ① 보이는 모서리는 <b>실선</b>으로 그려요.
             <br />② 보이지 않는 모서리는 <b>점선</b>으로 그려요.
@@ -766,6 +780,18 @@ function DrawStage({ wide }: { wide: boolean }) {
   const [fv, setFv] = useState(FOLD_VIEW);
   const fold = useFold();
   const [z3, setZ3] = useState(1);
+  // ✏️ 선으로 그리기: 모눈 선을 따라 실선(자르는 선)·점선(접는 선)을 직접 그어요
+  const [how, setHow] = useState<"place" | "line">("place");
+  const [edges, setEdges] = useState<EdgeMap>({});
+  const [ehist, setEhist] = useState<EdgeMap[]>([]);
+  const [tool, setTool] = useState<DrawTool>("solid");
+  const [lres, setLres] = useState<NetCheck | null>(null);
+  const [guide, setGuide] = useState(false);
+  const [lineNew, setLineNew] = useState(false);
+  const lresRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (lres) lresRef.current?.scrollIntoView({ block: "nearest" });
+  }, [lres]);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const say = (m: string) => {
     setFlash(m);
@@ -781,7 +807,46 @@ function DrawStage({ wide }: { wide: boolean }) {
   function reset() {
     setRects([]);
     setChecked(null);
+    setEdges({});
+    setEhist([]);
+    setLres(null);
     fold.setT(0);
+  }
+  // ----- 선으로 그리기 -----
+  function applyEdges(next: EdgeMap) {
+    setEhist([...ehist, edges].slice(-80));
+    setEdges(next);
+    setLres(null);
+    fold.setT(0);
+  }
+  function onLine(a: Pt, b: Pt) {
+    const ks = unitKeys(a, b);
+    const st = tool === "dash" ? "dash" : "solid";
+    if (!ks.length || ks.every((k) => edges[k] === st)) return;
+    const next = { ...edges };
+    ks.forEach((k) => (next[k] = st));
+    applyEdges(next);
+  }
+  function onErase(x: number, y: number) {
+    const k = pickUnit(edges, x, y);
+    if (!k) return;
+    const next = { ...edges };
+    delete next[k];
+    applyEdges(next);
+  }
+  function checkLines() {
+    const r = checkNetDrawing(edges, COLS, ROWS, target);
+    let isNew = false;
+    if (r.ok) {
+      const key = canonicalRects(r.rects);
+      const mine = found[ti] ?? {};
+      isNew = !mine[key];
+      if (isNew) setFound({ ...found, [ti]: { ...mine, [key]: r.rects } });
+    }
+    setLres(r);
+    setLineNew(isNew);
+    fold.setT(0);
+    if (r.net) setTimeout(() => fold.play(1), 60);
   }
   function check() {
     if (!info) return;
@@ -804,6 +869,156 @@ function DrawStage({ wide }: { wide: boolean }) {
   const foundList = Object.values(found[ti] ?? {});
   const isCube = isCubeDims(target);
   const red = checked && !checked.valid && fold.t > 0.97 && info ? [...new Set(info.overlap.flat())] : [];
+  // 선으로 그리기: 확인한 뒤 찾은 면을 칠하고(접으면 겹치는 면은 빨강), 틀린 선은 빨갛게
+  const lred = lres && !lres.ok && lres.info && fold.t > 0.97 ? [...new Set(lres.info.overlap.flat())] : [];
+  const lineCells = !lres
+    ? undefined
+    : lres.badCells.length
+      ? lres.badCells.map(([x, y]) => ({ x, y, w: 1, h: 1, color: "#fecaca" })) // 직사각형이 아닌 면
+      : lres.info
+        ? lres.rects.map((r, i) => ({ ...r, color: lred.includes(i) ? "#fca5a5" : lres.ok ? "#bbf7d0" : "#e0f2fe", label: lres.info?.faceName[i] }))
+        : undefined;
+  const segs = useMemo(() => edgeSegs(edges), [edges]);
+  const guideSegs = useMemo(() => (guide ? edgeSegs(rectsToEdges(standardNetRects(target, COLS, ROWS))) : undefined), [guide, target]);
+  const nSolid = Object.values(edges).filter((v) => v === "solid").length;
+  const needFaces = isCube ? `${target.a}×${target.a} 정사각형 6개` : pieces.map(([w, h]) => `${w}×${h} 2개`).join(" · ");
+  const modeChips = (
+    <div className="mb-2 flex gap-1">
+      <Chip on={how === "place"} onClick={() => (setHow("place"), fold.setT(0))} tone="emerald">
+        🧩 면 놓아 만들기
+      </Chip>
+      <Chip on={how === "line"} onClick={() => (setHow("line"), fold.setT(0))} tone="emerald">
+        ✏️ 선으로 직접 그리기
+      </Chip>
+    </div>
+  );
+  const targetChips = (
+    <div className="mb-2 flex flex-col gap-1">
+      {DRAW_TARGETS.map((t, i) => (
+        <Chip key={i} on={ti === i} onClick={() => (setTi(i), setPi(0), setRot(false), setGuide(false), reset())}>
+          {t.label}
+        </Chip>
+      ))}
+    </div>
+  );
+  const foundCard = (
+    <Card tone="sky" title={isCube ? `🏆 찾은 정육면체 전개도 ${foundList.length} / 11` : `🏆 찾은 전개도 ${foundList.length}가지`}>
+      {foundList.length ? (
+        <div className="flex flex-wrap gap-1">
+          {foundList.map((rs, i) => (
+            <span key={i} className="rounded-md bg-white p-0.5 ring-1 ring-sky-200">
+              <RectsThumb rects={rs} size={40} />
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span className="text-[12px] text-slate-500">{isCube ? "정육면체의 전개도는 모두 11가지예요. 몇 가지를 찾을 수 있을까요?" : "여러 가지 모양의 전개도를 그려 보세요."}</span>
+      )}
+    </Card>
+  );
+  if (how === "line")
+    return (
+      <Split
+        wide={wide}
+        a={
+          <Pane title="✏️ 모눈종이 (한 칸 = 1cm)">
+            <DrawBoard
+              cols={COLS}
+              rows={ROWS}
+              paper="grid"
+              segs={segs}
+              guide={guideSegs}
+              tool={tool}
+              onLine={onLine}
+              onErase={onErase}
+              bad={lres && !lres.ok ? edgeSegs(Object.fromEntries(lres.bad.map((k) => [k, edges[k] ?? "solid"]))) : undefined}
+              done={!!lres?.ok}
+              cells={lineCells}
+            />
+            <DrawTools
+              tool={tool}
+              setTool={setTool}
+              onUndo={() => {
+                if (!ehist.length) return;
+                setEdges(ehist[ehist.length - 1]);
+                setEhist(ehist.slice(0, -1));
+                setLres(null);
+                fold.setT(0);
+              }}
+              canUndo={ehist.length > 0}
+              onClear={() => Object.keys(edges).length && applyEdges({})}
+              canClear={Object.keys(edges).length > 0}
+              onCheck={checkLines}
+              canCheck={nSolid > 0}
+            />
+          </Pane>
+        }
+        panel={
+          <>
+            <div ref={lresRef}>
+              {lres && (
+                <Card tone={lres.ok ? "emerald" : "rose"}>
+                  {lres.ok ? (
+                    <>
+                      🎉 <b>전개도를 바르게 그렸어요!</b> 접으니 {isCube ? "정육면체" : "직육면체"}가 됐어요. {lineNew ? "새로 찾은 전개도예요." : "이미 찾은 모양이에요 — 다른 모양도 그려 볼까요?"}
+                    </>
+                  ) : (
+                    <>
+                      🤔 <b>{lres.msg}</b>
+                      {(lres.bad.length > 0 || lres.badCells.length > 0) && <div className="mt-1 text-[12px] font-bold text-rose-700">빨갛게 칠한 곳을 살펴보세요.</div>}
+                    </>
+                  )}
+                  {lres.net && lres.info && (
+                    <>
+                      <div className="relative mt-2 h-[190px] overflow-hidden rounded-lg border border-slate-200 bg-white">
+                        <FoldView3D faces={lres.net.faces} t={fold.t} yaw={fv.yaw} pitch={fv.pitch} onView={(yaw, pitch) => setFv({ yaw, pitch })} faceName={lres.info.faceName} red={lred} zoom={z3} onZoom={setZ3} />
+                        <div className="pointer-events-none absolute left-2 top-1.5 text-[11px] font-extrabold text-slate-400">📦 내 전개도를 접어 보면 · 끌면 돌아가요</div>
+                      </div>
+                      <div className="mt-2">
+                        <FoldControls {...fold} />
+                      </div>
+                    </>
+                  )}
+                  {lres.ok && (
+                    <button onClick={() => (setEdges({}), setEhist([]), setLres(null), fold.setT(0))} className="w-full rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white">
+                      🔄 다른 모양으로 또 그리기
+                    </button>
+                  )}
+                </Card>
+              )}
+            </div>
+            <Goal>모눈 선을 따라 전개도를 직접 그리고, 접어서 확인해요.</Goal>
+            {modeChips}
+            {targetChips}
+            <div className="mb-2.5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+              <div className="px-3 pt-2 text-[12px] font-extrabold text-slate-600">
+                📦 이 상자의 전개도를 그려요 <span className="font-semibold text-slate-400">· 면 {needFaces}</span>
+              </div>
+              <div className="relative h-[150px]">
+                <CuboidView dims={target} yaw={STD_VIEW.yaw} pitch={STD_VIEW.pitch} look="sketch" dimLabels zoom={0.7} />
+              </div>
+              <div className="px-3 pb-2 text-[12px] text-slate-500">
+                다 그리면 그림 아래의 <b className="text-emerald-700">✓ 확인</b>을 눌러요 — 접어서 보여 줘요.
+              </div>
+            </div>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <Toggle on={guide} set={setGuide}>
+                💡 밑그림 보기 (따라 그리기)
+              </Toggle>
+            </div>
+            {foundCard}
+            <Card tone="amber" title="💡 전개도 그리는 방법">
+              ① <b>자르는 선</b>(바깥 테두리)은 <b>실선</b>으로 그려요.
+              <br />② <b>접는 선</b>(면과 면 사이)은 <b>점선</b>으로 그려요.
+              <br />③ 마주 보는 면은 모양과 크기가 같고, 접었을 때 만나는 모서리는 길이가 같아요.
+            </Card>
+            <Card tone="sky" title="그리는 방법">
+              모눈의 점에서 점까지 <b>끌면</b> 선이 그어져요. 🧽 지우개로 문지르면 한 칸씩 지워지고, 그은 선 위에 다른 선으로 다시 그으면 실선 ↔ 점선이 바뀌어요.
+            </Card>
+          </>
+        }
+      />
+    );
   return (
     <Split
       wide={wide}
@@ -847,13 +1062,8 @@ function DrawStage({ wide }: { wide: boolean }) {
       panel={
         <>
           <Goal>모눈 위에 면을 놓아 전개도를 그리고, 접어서 확인해요.</Goal>
-          <div className="mb-2 flex flex-col gap-1">
-            {DRAW_TARGETS.map((t, i) => (
-              <Chip key={i} on={ti === i} onClick={() => (setTi(i), setPi(0), setRot(false), reset())}>
-                {t.label}
-              </Chip>
-            ))}
-          </div>
+          {modeChips}
+          {targetChips}
           <Card title="① 놓을 면 고르기">
             <div className="flex flex-wrap items-end gap-1.5">
               {pieces.map(([w, h], i) => {
@@ -901,19 +1111,7 @@ function DrawStage({ wide }: { wide: boolean }) {
               </Card>
             </>
           )}
-          <Card tone="sky" title={isCube ? `🏆 찾은 정육면체 전개도 ${foundList.length} / 11` : `🏆 찾은 전개도 ${foundList.length}가지`}>
-            {foundList.length ? (
-              <div className="flex flex-wrap gap-1">
-                {foundList.map((rs, i) => (
-                  <span key={i} className="rounded-md bg-white p-0.5 ring-1 ring-sky-200">
-                    <RectsThumb rects={rs} size={40} />
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span className="text-[12px] text-slate-500">{isCube ? "정육면체의 전개도는 모두 11가지예요. 몇 가지를 찾을 수 있을까요?" : "여러 가지 모양의 전개도를 그려 보세요."}</span>
-            )}
-          </Card>
+          {foundCard}
           <Card tone="amber" title="💡 그릴 때 생각해요">
             마주 보는 면은 모양과 크기가 같아요. 맞닿는 두 면의 변의 길이는 같아야 해요. 네 면이 정사각형 모양(2×2)으로 모이면 접을 때 겹쳐요.
           </Card>

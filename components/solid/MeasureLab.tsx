@@ -23,6 +23,9 @@ const C_P1 = "#fbcfe8";
 const C_P2 = "#bbf7d0";
 const C_SIDE = "#fde68a";
 const C_SLANT = "#7c3aed"; // 옆면 삼각형의 높이
+// 슬라이더와 같은 색: 가로 빨강 · 세로 초록 · 높이 파랑
+const DIM_COLOR = { a: AXIS_COLOR[0], b: AXIS_COLOR[2], h: AXIS_COLOR[1] };
+const DIM_NAME = { a: "가로", b: "세로", h: "높이" };
 const C_PICK = "#a7f3d0";
 const KOR_N: Record<number, string> = { 3: "삼각형", 4: "사각형", 5: "오각형", 6: "육각형" };
 const f1 = fmtNum;
@@ -560,6 +563,35 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
     }
     return out;
   }, [info, kind, triBase, def.n, def.a, m.slant, m.baseH]);
+  // 자른 모서리를 가로·세로·높이 색으로 — 각 길이마다 한 곳에는 이름도 (넓이 식의 숫자가 어느 길이인지)
+  const cutTag = useMemo(() => {
+    if (kind === "pyramid") return undefined;
+    const nb = kind === "box" ? 4 : def.n;
+    const axisOf = (p: number, q: number): "a" | "b" | "h" | null => {
+      const s = info.solidVert[p];
+      const t = info.solidVert[q];
+      if (Math.abs(s - t) === nb) return "h"; // 아래 밑면의 꼭짓점 ↔ 바로 위 꼭짓점
+      if (kind !== "box") return null;
+      const [i, j] = [s % nb, t % nb].sort((x, y) => x - y);
+      const k = i === 0 && j === nb - 1 ? nb - 1 : i; // 밑면의 k번째 변 (짝수 = 가로, 홀수 = 세로)
+      return k % 2 === 0 ? "a" : "b";
+    };
+    const mid = (e: { p: number; q: number }) => ({ x: (info.pts[e.p].x + info.pts[e.q].x) / 2, y: (info.pts[e.p].y + info.pts[e.q].y) / 2 });
+    const ax = info.cuts.map((e) => axisOf(e.p, e.q));
+    const tags: ({ color: string; name?: string } | null)[] = ax.map((k) => (k ? { color: DIM_COLOR[k] } : null));
+    // 높이: 옆면 띠의 왼쪽 끝 · 가로·세로: 위쪽 밑면
+    const pick = (k: "a" | "b" | "h", score: (i: number) => number) => {
+      const c = ax.map((x, i) => (x === k ? i : -1)).filter((i) => i >= 0);
+      if (!c.length) return;
+      const best = c.reduce((b, i) => (score(i) < score(b) - 1e-9 ? i : b), c[0]);
+      tags[best] = { color: DIM_COLOR[k], name: DIM_NAME[k] };
+    };
+    pick("h", (i) => mid(info.cuts[i]).x * 100 + mid(info.cuts[i]).y);
+    const onBase = (i: number) => (info.net.faces[info.cuts[i].fi].role === "side" ? 1e6 : 0);
+    pick("a", (i) => onBase(i) + mid(info.cuts[i]).y * 100 + mid(info.cuts[i]).x);
+    pick("b", (i) => onBase(i) + mid(info.cuts[i]).y * 100 + mid(info.cuts[i]).x);
+    return tags;
+  }, [info, kind, def.n]);
   // 밑넓이를 구하는 식
   const baseHow =
     kind === "box"
@@ -607,6 +639,9 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
             (<span className="rounded bg-blue-100 px-1">{AB}</span> + <span className="rounded bg-pink-100 px-1">{AC}</span> + <span className="rounded bg-green-100 px-1">{BC}</span>) × 2 = {S} cm²
           </div>
           <div className="mt-1 text-[12px] text-slate-500">같은 색 면끼리 모양과 크기가 같아요. 접어 보면 서로 마주 봐요.</div>
+          <div className="mt-1 text-[12px] text-slate-500">
+            전개도의 길이는 <b style={{ color: DIM_COLOR.a }}>가로</b> · <b style={{ color: DIM_COLOR.b }}>세로</b> · <b style={{ color: DIM_COLOR.h }}>높이</b> 색으로 적었어요.
+          </div>
         </>
       );
     else
@@ -616,7 +651,9 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
           <div className="mt-0.5 font-extrabold text-slate-800">
             {AB} × 2 + ({a} + {b} + {a} + {b}) × {c} = {AB * 2} + {m.sideArea} = {S} cm²
           </div>
-          <div className="mt-1 text-[12px] text-slate-500">옆면 4개를 이어 붙이면 가로가 밑면의 둘레({m.perim}cm)인 큰 직사각형이 돼요.</div>
+          <div className="mt-1 text-[12px] text-slate-500">
+            옆면 4개를 이어 붙이면 가로가 밑면의 둘레({m.perim}cm), 세로가 <b style={{ color: DIM_COLOR.h }}>높이({c}cm)</b>인 큰 직사각형이 돼요.
+          </div>
         </>
       );
   } else if (kind === "prism") {
@@ -689,6 +726,7 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
             lengths="exact"
             frame={frame}
             heights={heights}
+            cutTag={cutTag}
             onPick={(p) => {
               if (!p || p.kind !== "face") return;
               setMethod("all");

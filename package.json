@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsx scripts/test-geometry.ts && tsx scripts/test-cuboid.ts && tsx scripts/test-polynet.ts"
+    "test": "tsx scripts/test-geometry.ts && tsx scripts/test-cuboid.ts && tsx scripts/test-polynet.ts && tsx scripts/test-drawcheck.ts"
   },
   "dependencies": {
     "next": "14.2.5",

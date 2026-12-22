@@ -30,6 +30,7 @@ export default function PolyNetView(props: {
   hingeColor?: (string | null)[];
   frame?: { faces: number[]; color: string; label?: string } | null; // 여러 면을 감싼 큰 틀 (옆면 전체 = 직사각형)
   heights?: { top: P2; foot: P2; label: string; color: string; base?: string }[]; // 삼각형의 높이 (꼭짓점 → 밑변, 점선 + 직각 표시), base = 밑변 길이
+  cutTag?: ({ color: string; name?: string } | null)[]; // 자른 모서리의 길이를 색으로 (가로·세로·높이). name이 있으면 그 모서리를 색으로 칠하고 이름도 적어요
   onPick?: (p: PPick | null) => void;
   pickFacesOnly?: boolean;
   zoom?: number;
@@ -39,7 +40,7 @@ export default function PolyNetView(props: {
   const zoom = props.zoom ?? 1;
   const [pan, setPan] = useState({ x: 0, y: 0 });
   useEffect(() => setPan({ x: 0, y: 0 }), [info, zoom === 1]); // eslint-disable-line react-hooks/exhaustive-deps
-  const padOf = (w: number, h: number) => Math.min(38, Math.max(26, Math.min(w, h) * 0.1));
+  const padOf = (w: number, h: number) => Math.min(38, Math.max(26, Math.min(w, h) * 0.1)) + (props.cutTag ? 8 : 0); // 이름표(높이 등) 자리
   const corners = (fi: number) => info.faceCorner[fi].map((k) => info.pts[k]);
   const { ref, size } = useCanvas(
     (ctx, w, h) => {
@@ -162,8 +163,10 @@ export default function PolyNetView(props: {
         const a = P(info.pts[e.p]);
         const b = P(info.pts[e.q]);
         const col = props.cutColor?.[i] ?? null;
-        ctx.strokeStyle = col ?? "#0f172a";
-        ctx.lineWidth = col ? 6 : 2.5;
+        const tag = col ? null : (props.cutTag?.[i] ?? null);
+        const named = tag?.name ? tag : null;
+        ctx.strokeStyle = col ?? named?.color ?? "#0f172a";
+        ctx.lineWidth = col ? 6 : named ? 5 : 2.5;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -183,15 +186,30 @@ export default function PolyNetView(props: {
             nx = -nx;
             ny = -ny;
           }
-          ctx.font = "bold 11px sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.lineWidth = 3;
           ctx.strokeStyle = "rgba(255,255,255,0.9)";
-          const txt = `${approx(e.len)}${fmtNum(e.len)}`; // 딱 떨어지지 않는 길이는 「약」
-          ctx.strokeText(txt, m.x + nx * 10, m.y + ny * 10);
-          ctx.fillStyle = "#475569";
-          ctx.fillText(txt, m.x + nx * 10, m.y + ny * 10);
+          const num = `${approx(e.len)}${fmtNum(e.len)}`; // 딱 떨어지지 않는 길이는 「약」
+          const put = (txt: string, x: number, y: number) => {
+            ctx.strokeText(txt, x, y);
+            ctx.fillText(txt, x, y);
+          };
+          ctx.fillStyle = tag?.color ?? "#475569";
+          if (named?.name) {
+            // 이름 + 길이: 가로로 누운 모서리는 한 줄, 세로로 선 모서리(또는 짧은 모서리)는 두 줄
+            ctx.font = "bold 12px sans-serif";
+            const one = `${named.name} ${num}`;
+            if (Math.abs(ny) > Math.abs(nx) && ctx.measureText(one).width <= L * 1.25) put(one, m.x + nx * 13, m.y + ny * 13);
+            else {
+              const d = Math.abs(nx) > Math.abs(ny) ? Math.max(ctx.measureText(named.name).width, ctx.measureText(num).width) / 2 + 7 : 19;
+              put(named.name, m.x + nx * d, m.y + ny * d - 7);
+              put(num, m.x + nx * d, m.y + ny * d + 7);
+            }
+          } else {
+            ctx.font = `bold ${tag ? 12 : 11}px sans-serif`;
+            put(num, m.x + nx * 10, m.y + ny * 10);
+          }
           ctx.textAlign = "start";
           ctx.textBaseline = "alphabetic";
         }
@@ -263,7 +281,7 @@ export default function PolyNetView(props: {
         ctx.textBaseline = "alphabetic";
       });
     },
-    [info, props.ptNames, props.faceNames, props.faceLabel, props.faceMark, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor, props.frame, props.heights, zoom, pan]
+    [info, props.ptNames, props.faceNames, props.faceLabel, props.faceMark, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor, props.frame, props.heights, props.cutTag, zoom, pan]
   );
   const handlers = useDragTap({
     onDrag: (dx, dy) => setPan((p) => ({ x: p.x + dx, y: p.y + dy })),

@@ -420,17 +420,26 @@ export const isExact = (x: number) => exactDigits(x) >= 0;
 export const shown = (x: number) => (isExact(x) ? Math.round(x * 100) / 100 : round1(x)); // 화면에 보이는 값
 export const fmtNum = (x: number) => `${shown(x)}`;
 export const approx = (x: number) => (isExact(x) ? "" : "약 ");
+// 넓이를 구할 때 쓰는 길이(삼각형의 높이 등)는 소수 둘째 자리까지 — 그래야 「밑변 × 높이 ÷ 2」로 계산한 값이 보이는 넓이와 맞아요
+export const len2 = (x: number) => (isExact(x) ? shown(x) : Math.round(x * 100) / 100);
+export const fmtLen = (x: number) => `${approx(x)}${len2(x)}`;
+// 화면에 적는 삼각형의 넓이: 적힌 높이로 「밑변 × 높이 ÷ 2」를 계산해 어림한 값 (아이가 계산한 값과 같게)
+export const triShown = (base: number, height: number) => {
+  const real = (base * height) / 2;
+  return isExact(real) ? shown(real) : Math.round(((base * len2(height)) / 2) * 10 + 1e-9) / 10;
+};
 export function measures(d: SolidDef) {
   const base = basePolygon(d);
   const baseArea = polyArea(base);
   const perim = base.reduce((s, p, i) => s + Math.hypot(base[(i + 1) % base.length].x - p.x, base[(i + 1) % base.length].y - p.y), 0);
+  const baseH = d.kind !== "box" && d.n === 3 ? (d.a * Math.sqrt(3)) / 2 : 0; // 밑면이 정삼각형일 때 그 높이
   if (d.kind === "pyramid") {
     const n = d.n;
     const apo = d.a / (2 * Math.tan(Math.PI / n)); // 밑면 가운데에서 변까지
     const slant = Math.hypot(apo, d.h); // 옆면 삼각형의 높이
     const tri = (d.a * slant) / 2;
-    return { baseArea, perim, slant, sideArea: tri * n, triArea: tri, surface: baseArea + tri * n, volume: (baseArea * d.h) / 3 };
+    return { baseArea, perim, baseH, slant, sideArea: tri * n, triArea: tri, surface: baseArea + tri * n, volume: (baseArea * d.h) / 3 };
   }
   const sideArea = perim * d.h;
-  return { baseArea, perim, slant: 0, sideArea, triArea: 0, surface: baseArea * 2 + sideArea, volume: baseArea * d.h };
+  return { baseArea, perim, baseH, slant: 0, sideArea, triArea: 0, surface: baseArea * 2 + sideArea, volume: baseArea * d.h };
 }

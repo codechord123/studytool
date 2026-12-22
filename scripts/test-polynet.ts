@@ -1,5 +1,5 @@
 // 각기둥·각뿔 전개도와 겉넓이·부피 테스트 — npx tsx scripts/test-polynet.ts
-import { makeSolid, netVariants, buildNet, netOverlaps, analyzePoly, foldPolyFace, validVariants, measures, overlapArea, solidName, SolidDef } from "../lib/polynet";
+import { makeSolid, netVariants, buildNet, netOverlaps, analyzePoly, foldPolyFace, validVariants, measures, overlapArea, solidName, SolidDef, len2, fmtLen, shown, isExact, triShown } from "../lib/polynet";
 
 let pass = 0;
 let fail = 0;
@@ -84,6 +84,28 @@ group("겉넓이·부피", () => {
   assert(near(sq.slant, 5) && near(sq.surface, 36 + 60) && near(sq.volume, 48), "사각뿔 밑변 6·높이 4: 옆면 높이 5, 겉넓이 96, 부피 48");
   const p3 = measures({ kind: "prism", n: 3, a: 2, b: 2, h: 5 });
   assert(near(p3.surface, 2 * Math.sqrt(3) + 30) && near(p3.volume, Math.sqrt(3) * 5), "삼각기둥: 겉넓이 = 밑넓이×2 + 둘레×높이");
+});
+
+const r1 = (x: number) => Math.round(x * 10 + 1e-9) / 10;
+group("넓이를 구하는 높이 (화면에 적는 값)", () => {
+  const sq = measures({ kind: "pyramid", n: 4, a: 3, b: 3, h: 2 });
+  assert(fmtLen(sq.slant) === "2.5" && shown(sq.triArea) === 3.75, "사각뿔 밑변 3·높이 2: 옆면 삼각형의 높이 2.5, 넓이 3 × 2.5 ÷ 2 = 3.75");
+  assert(!near(sq.slant, 2), "옆면 삼각형의 높이(2.5)는 각뿔의 높이(2)와 달라요");
+  // 밑변 × (적힌 높이) ÷ 2 를 소수 첫째 자리로 어림하면 적힌 넓이와 같아야 해요
+  let bad = 0;
+  for (const n of [3, 4, 5, 6])
+    for (let a = 1; a <= 5; a++)
+      for (let h = 1; h <= 6; h++) {
+        const m = measures({ kind: "pyramid", n, a, b: a, h });
+        // 적힌 넓이 = 적힌 높이로 계산한 값(어림), 실제 넓이와도 0.06 안쪽
+        const ok = (shownA: number, calc: number, real: number) => Math.abs(shownA - real) < 0.06 && (isExact(real) ? near(shownA, real) : shownA === r1(calc));
+        if (!ok(triShown(a, m.slant), (a * len2(m.slant)) / 2, m.triArea)) bad++;
+        // 정삼각형 밑넓이는 부피 화면(소수 첫째 자리 어림)과도 같아야 해요
+        if (n === 3 && (!ok(triShown(a, m.baseH), (a * len2(m.baseH)) / 2, m.baseArea) || triShown(a, m.baseH) !== shown(m.baseArea))) bad++;
+      }
+  assert(bad === 0, `모든 크기에서 「밑변 × 높이 ÷ 2」 식과 적힌 넓이가 맞아요 (어긋난 수 ${bad})`);
+  const t3 = measures({ kind: "prism", n: 3, a: 3, b: 3, h: 4 });
+  assert(fmtLen(t3.baseH) === "약 2.6" && !isExact(t3.baseArea) && shown(t3.baseArea) === 3.9, "정삼각형 밑면(한 변 3): 높이 약 2.6, 넓이 약 3.9");
 });
 
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);

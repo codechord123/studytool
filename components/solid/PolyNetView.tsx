@@ -2,7 +2,7 @@
 
 // 각기둥·각뿔(다각형 면) 전개도를 펼친 그림 — 점·실선(자른 모서리)·점선(접는 선)·면을 누를 수 있어요
 import { useEffect, useState } from "react";
-import { PolyInfo, P2, fmtNum } from "@/lib/polynet";
+import { PolyInfo, P2, fmtNum, approx, isExact } from "@/lib/polynet";
 import { useCanvas, useDragTap, segDist, inPoly, clampZoom, NET_BASE } from "@/components/cuboid/views";
 
 export type PPick = { kind: "pt" | "cut" | "hinge" | "face"; i: number };
@@ -22,13 +22,14 @@ export default function PolyNetView(props: {
   ptNames?: boolean;
   faceNames?: boolean;
   faceLabel?: (string | null)[]; // 면 이름 대신 쓸 글 (넓이 식 등, 줄바꿈 \n)
-  lengths?: boolean;
+  lengths?: boolean | "exact"; // "exact": 딱 떨어지는 길이만 (겉넓이 화면 — 넓이에 안 쓰는 비스듬한 모서리는 빼요)
   faceFill?: (string | null)[];
   faceMark?: (string | null)[]; // 면 가운데 작은 표시 (✓ 등)
   ptColor?: (string | null)[];
   cutColor?: (string | null)[];
   hingeColor?: (string | null)[];
   frame?: { faces: number[]; color: string; label?: string } | null; // 여러 면을 감싼 큰 틀 (옆면 전체 = 직사각형)
+  heights?: { top: P2; foot: P2; label: string; color: string; base?: string }[]; // 삼각형의 높이 (꼭짓점 → 밑변, 점선 + 직각 표시), base = 밑변 길이
   onPick?: (p: PPick | null) => void;
   pickFacesOnly?: boolean;
   zoom?: number;
@@ -52,6 +53,61 @@ export default function PolyNetView(props: {
         ctx.closePath();
         ctx.fillStyle = props.faceFill?.[fi] ?? NET_BASE;
         ctx.fill();
+      });
+      // 삼각형의 높이: 꼭짓점에서 밑변에 수직으로 내린 점선 + 직각 표시 + 길이
+      for (const hh of props.heights ?? []) {
+        const t = P(hh.top);
+        const f = P(hh.foot);
+        const L = Math.hypot(t.x - f.x, t.y - f.y) || 1;
+        const ux = (t.x - f.x) / L;
+        const uy = (t.y - f.y) / L;
+        const r = Math.min(10, L * 0.15);
+        ctx.strokeStyle = hh.color;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(t.x, t.y);
+        ctx.lineTo(f.x, f.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(f.x - uy * r, f.y + ux * r);
+        ctx.lineTo(f.x - uy * r + ux * r, f.y + ux * r + uy * r);
+        ctx.lineTo(f.x + ux * r, f.y + uy * r);
+        ctx.stroke();
+        // 길이 이름표는 꼭짓점 쪽(넓이 글씨는 무게중심 = 밑변 쪽 1/3에 있어서)
+        const lx = f.x + ux * L * 0.64;
+        const ly = f.y + uy * L * 0.64;
+        const small = L < 90; // 휴대폰: 숫자만 작게
+        const text = small ? hh.label.replace(/^높이 /, "") : hh.label;
+        ctx.font = `bold ${small ? 10 : 12}px sans-serif`;
+        const tw = ctx.measureText(text).width;
+        const bh = small ? 16 : 20;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.roundRect(lx - tw / 2 - (small ? 4 : 6), ly - bh / 2, tw + (small ? 8 : 12), bh, bh / 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = hh.color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, lx, ly + 0.5);
+        if (hh.base && !small) {
+          // 밑변 길이: 밑변 너머(이웃한 면 쪽)에
+          ctx.font = "bold 11px sans-serif";
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(255,255,255,0.9)";
+          ctx.strokeText(hh.base, f.x - ux * 12, f.y - uy * 12);
+          ctx.fillStyle = "#475569";
+          ctx.fillText(hh.base, f.x - ux * 12, f.y - uy * 12);
+        }
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
+      }
+      info.faceCorner.forEach((_, fi) => {
+        const Q = corners(fi).map(P);
         const c = cen(Q);
         const label = props.faceLabel?.[fi] ?? (props.faceNames ? info.faceName[fi] : null);
         if (label) {
@@ -63,12 +119,19 @@ export default function PolyNetView(props: {
           // 면이 작아서(휴대폰) 두 줄이 안 들어가면 마지막 줄(넓이)만
           const fw = Math.max(...Q.map((q) => q.x)) - Math.min(...Q.map((q) => q.x));
           const fh = Math.max(...Q.map((q) => q.y)) - Math.min(...Q.map((q) => q.y));
-          const fits = (ls: string[]) => ls.length * lh <= fh * 0.85 && Math.max(...ls.map((ln) => ctx.measureText(ln).width)) <= fw * 0.85;
+          const room = Q.length === 3 ? 0.55 : 0.85; // 삼각형은 네모 틀의 절반 정도만 쓸 수 있어요
+          const fits = (ls: string[]) => ls.length * lh <= fh * room && Math.max(...ls.map((ln) => ctx.measureText(ln).width)) <= fw * room;
           if (lines.length > 1 && !fits(lines)) lines = [lines[lines.length - 1].replace(/^=/, "")];
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(255,255,255,0.85)"; // 높이 점선 위에서도 잘 읽히게
           ctx.fillStyle = "#1e293b";
-          lines.forEach((ln, k) => ctx.fillText(ln, c.x, c.y + (k - (lines.length - 1) / 2) * lh));
+          lines.forEach((ln, k) => {
+            const y = c.y + (k - (lines.length - 1) / 2) * lh;
+            if (props.heights?.length) ctx.strokeText(ln, c.x, y);
+            ctx.fillText(ln, c.x, y);
+          });
         }
         const mark = props.faceMark?.[fi];
         if (mark) {
@@ -107,7 +170,7 @@ export default function PolyNetView(props: {
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
         ctx.lineCap = "butt";
-        if (props.lengths && !col && unit >= 16) {
+        if (props.lengths && !col && unit >= 16 && (props.lengths !== "exact" || isExact(e.len))) {
           // 면 바깥쪽에 길이
           const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           const fc = cen(corners(e.fi).map(P));
@@ -125,7 +188,7 @@ export default function PolyNetView(props: {
           ctx.textBaseline = "middle";
           ctx.lineWidth = 3;
           ctx.strokeStyle = "rgba(255,255,255,0.9)";
-          const txt = fmtNum(e.len);
+          const txt = `${approx(e.len)}${fmtNum(e.len)}`; // 딱 떨어지지 않는 길이는 「약」
           ctx.strokeText(txt, m.x + nx * 10, m.y + ny * 10);
           ctx.fillStyle = "#475569";
           ctx.fillText(txt, m.x + nx * 10, m.y + ny * 10);
@@ -200,7 +263,7 @@ export default function PolyNetView(props: {
         ctx.textBaseline = "alphabetic";
       });
     },
-    [info, props.ptNames, props.faceNames, props.faceLabel, props.faceMark, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor, props.frame, zoom, pan]
+    [info, props.ptNames, props.faceNames, props.faceLabel, props.faceMark, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor, props.frame, props.heights, zoom, pan]
   );
   const handlers = useDragTap({
     onDrag: (dx, dy) => setPan((p) => ({ x: p.x + dx, y: p.y + dy })),

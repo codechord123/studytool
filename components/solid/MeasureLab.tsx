@@ -5,7 +5,7 @@
 //  · 🎁 겉넓이: 전개도 면마다 넓이, 눌러서 더하기, 교과서의 여러 방법, 접어서 확인
 //  · ✏️ 문제: 그림을 보고 풀고 바로 채점·풀이
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SolidDef, basePolygon, measures, validVariants, analyzePoly, solidName, fmtNum, approx, isExact, shown } from "@/lib/polynet";
+import { SolidDef, basePolygon, measures, validVariants, analyzePoly, solidName, fmtNum, approx, isExact, shown, len2, fmtLen, triShown, P2 } from "@/lib/polynet";
 import { josa } from "@/lib/cuboid";
 import { v, V3 } from "@/lib/solid3d";
 import { FoldView3D, ZoomBar } from "@/components/cuboid/views";
@@ -22,6 +22,7 @@ const C_BASE = "#bfdbfe";
 const C_P1 = "#fbcfe8";
 const C_P2 = "#bbf7d0";
 const C_SIDE = "#fde68a";
+const C_SLANT = "#7c3aed"; // 옆면 삼각형의 높이
 const C_PICK = "#a7f3d0";
 const KOR_N: Record<number, string> = { 3: "삼각형", 4: "사각형", 5: "오각형", 6: "육각형" };
 const f1 = fmtNum;
@@ -491,15 +492,83 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
     const q = info.pts[c[(k + 1) % c.length]];
     return Math.hypot(p.x - q.x, p.y - q.y);
   };
-  const area = info.area.map(shown); // 화면에 보이는 넓이 (식과 합이 맞게)
+  const triBase = kind !== "box" && def.n === 3; // 밑면이 정삼각형
+  // 화면에 보이는 넓이 (식과 합이 맞게) — 삼각형은 적힌 높이로 계산한 값
+  const area = info.area.map((x, fi) => {
+    const r = info.net.faces[fi].role;
+    if (kind === "pyramid" && r === "side") return triShown(def.a, m.slant);
+    if (triBase && r !== "side") return triShown(def.a, m.baseH);
+    return shown(x);
+  });
+  const triA = kind === "pyramid" ? `${approx(m.triArea)}${f1(triShown(def.a, m.slant))}` : "";
   const exact = info.area.every(isExact);
   const S = Math.round(area.reduce((s, x) => s + x, 0) * 100) / 100;
-  // 면마다 넓이 식
+  // 면마다 넓이 식 — 삼각형도 직사각형처럼 「밑변 × 높이 ÷ 2」
   const faceLabel = info.faceCorner.map((c, fi) => {
     if (kind === "box" || (kind === "prism" && role(fi) === "side")) return `${f1(edge(fi, 0))}×${f1(edge(fi, 1))}\n=${f1(area[fi])}`;
-    if (role(fi) !== "side") return `밑면\n${ap(area[fi])}`;
-    return `옆면\n${ap(area[fi])}`;
+    const A = `${approx(info.area[fi])}${f1(area[fi])}`; // 어림한 넓이에는 「약」
+    if (kind === "pyramid" && role(fi) === "side") return `${def.a}×${len2(m.slant)}÷2\n=${A}`;
+    if (triBase) return `${def.a}×${len2(m.baseH)}÷2\n=${A}`;
+    return `밑면\n${A}`;
   });
+  // 넓이를 구하는 데 필요한 삼각형의 높이를 전개도에 그려요 (같은 삼각형은 하나에만)
+  const heights = useMemo(() => {
+    const P = (i: number) => info.pts[i];
+    const footOf = (t: P2, a: P2, b: P2) => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const k = ((t.x - a.x) * dx + (t.y - a.y) * dy) / (dx * dx + dy * dy);
+      return { x: a.x + dx * k, y: a.y + dy * k };
+    };
+    const out: { top: P2; foot: P2; label: string; color: string; base?: string }[] = [];
+    const isHinge = (i: number, j: number) => info.hinges.some((e) => (e.p === i && e.q === j) || (e.p === j && e.q === i));
+    // 밑변이 접는 선이면 길이가 안 적혀 있어요 → 밑변 길이도 함께
+    const baseOf = (i: number, j: number) => (isHinge(i, j) ? `${def.a}` : undefined);
+    let used: [number, number] | null = null;
+    if (kind === "pyramid") {
+      // 화면 맨 위에 있는 옆면 삼각형: 각뿔의 꼭짓점 → 밑면과 닿는 변
+      const cy = (fi: number) => info.faceCorner[fi].reduce((s2, i) => s2 + P(i).y, 0) / info.faceCorner[fi].length;
+      const sideF = info.faceCorner.map((_, fi) => fi).filter((fi) => info.net.faces[fi].role === "side");
+      const fi = sideF.reduce((b, f) => (cy(f) < cy(b) ? f : b), sideF[0]);
+      const c = info.faceCorner[fi];
+      const k = c.findIndex((i) => info.solidVert[i] === def.n);
+      if (k >= 0) {
+        const t = P(c[k]);
+        const [i, j] = [c[(k + 1) % 3], c[(k + 2) % 3]];
+        used = [i, j];
+        out.push({ top: t, foot: footOf(t, P(i), P(j)), label: `높이 ${fmtLen(m.slant)}`, color: C_SLANT, base: baseOf(i, j) });
+      }
+    }
+    if (triBase) {
+      // 아래 밑면: 화면에서 가장 눕혀진 변을 밑변으로
+      const c = info.faceCorner[0];
+      let kb = 0;
+      let best = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const [i, j] = [c[k], c[(k + 1) % 3]];
+        if (used && ((used[0] === i && used[1] === j) || (used[0] === j && used[1] === i))) continue; // 옆면의 높이와 같은 변이면 겹쳐요
+        const a = P(i);
+        const b = P(j);
+        const tilt = Math.abs(b.y - a.y) / (Math.hypot(b.x - a.x, b.y - a.y) || 1);
+        if (tilt < best - 1e-6) {
+          best = tilt;
+          kb = k;
+        }
+      }
+      const t = P(c[(kb + 2) % 3]);
+      out.push({ top: t, foot: footOf(t, P(c[kb]), P(c[(kb + 1) % 3])), label: `높이 ${fmtLen(m.baseH)}`, color: "#1d4ed8", base: baseOf(c[kb], c[(kb + 1) % 3]) });
+    }
+    return out;
+  }, [info, kind, triBase, def.n, def.a, m.slant, m.baseH]);
+  // 밑넓이를 구하는 식
+  const baseHow =
+    kind === "box"
+      ? null
+      : def.n === 4
+        ? `밑면(정사각형) = ${def.a} × ${def.a} = ${def.a * def.a}cm²`
+        : triBase
+          ? `밑면(정삼각형) = 밑변 × 높이 ÷ 2 = ${def.a} × ${len2(m.baseH)} ÷ 2 = ${ap(m.baseArea)}cm²`
+          : `밑면(정${KOR_N[def.n]})의 넓이 ${ap(m.baseArea)}cm²는 계산해 두었어요 — 구하는 방법은 중학교에서 배워요.`;
   const fill: (string | null)[] = info.faceCorner.map((_, fi) => {
     if (method === "all") return picked.includes(fi) ? C_PICK : null;
     if (role(fi) !== "side") return C_BASE;
@@ -558,6 +627,7 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
           <div className="mt-0.5 font-extrabold text-slate-800">
             {ap(m.baseArea)} × 2 + {def.a * def.h} × {def.n} = {apx(S, exact)} cm²
           </div>
+          <div className="mt-1 text-[12px] text-slate-500">{baseHow}</div>
         </>
       );
     else
@@ -568,6 +638,7 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
             {ap(m.baseArea)} × 2 + {f1(m.perim)} × {def.h} = {apx(S, exact)} cm²
           </div>
           <div className="mt-1 text-[12px] text-slate-500">옆면 {def.n}개를 이으면 가로가 밑면의 둘레({f1(m.perim)}cm), 세로가 높이인 큰 직사각형!</div>
+          <div className="mt-1 text-[12px] text-slate-500">{baseHow}</div>
         </>
       );
   } else {
@@ -575,10 +646,14 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
       <>
         <b>밑넓이 + 옆면(삼각형) {def.n}개</b>
         <div className="mt-0.5 font-extrabold text-slate-800">
-          {ap(m.baseArea)} + {ap(m.triArea)} × {def.n} = {apx(S, exact)} cm²
+          {ap(m.baseArea)} + {triA} × {def.n} = {apx(S, exact)} cm²
         </div>
-        <div className="mt-1 text-[12px] text-slate-500">
-          옆면은 모두 합동인 이등변삼각형 — 밑변 {def.a}cm, 높이 {ap(m.slant)}cm → 한 개의 넓이 {def.a} × {f1(m.slant)} ÷ 2 = {ap(m.triArea)}cm²
+        <div className="mt-1 text-[12px] text-slate-600">
+          옆면은 모두 합동인 이등변삼각형 — 밑변 {def.a}cm, <b style={{ color: C_SLANT }}>높이 {fmtLen(m.slant)}cm</b> → 한 개의 넓이 {def.a} × {len2(m.slant)} ÷ 2 = {triA}cm²
+        </div>
+        <div className="mt-1 text-[12px] text-slate-500">{baseHow}</div>
+        <div className="mt-1.5 rounded-lg bg-violet-50 px-2 py-1 text-[12px] text-violet-800">
+          ⚠️ <b>옆면 삼각형의 높이 {fmtLen(m.slant)}cm</b>는 <b>각뿔의 높이 {def.h}cm</b>와 달라요. 각뿔의 높이는 꼭짓점에서 밑면까지 곧게 내린 길이(부피에 써요), 옆면 삼각형의 높이는 삼각형 안에서 밑변까지의 길이(겉넓이에 써요)예요.
         </div>
       </>
     );
@@ -611,8 +686,9 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
             faceLabel={faceLabel}
             faceFill={fill}
             faceMark={mark}
-            lengths
+            lengths="exact"
             frame={frame}
+            heights={heights}
             onPick={(p) => {
               if (!p || p.kind !== "face") return;
               setMethod("all");
@@ -693,7 +769,7 @@ function SurfaceView(props: { wide: boolean; def: SolidDef; name: string; m: M; 
 // ================= ✏️ 문제 =================
 type Fig =
   | { kind: "box"; a: number; b: number; c: number; unit: string; hide?: "c"; cube?: boolean }
-  | { kind: "prism" | "pyramid"; n: number; side: number; h: number; baseText: string; hText: string };
+  | { kind: "prism" | "pyramid"; n: number; side: number; h: number; baseText: string; hText: string; slant?: string };
 type Q = { text: string; answer: number; unit: string; solve: string; fig: Fig };
 const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
@@ -753,12 +829,14 @@ function makeQ(kind: Kind, n: number, name: string): Q {
     const l = rnd(Math.max(3, Math.ceil(s2 / (2 * Math.tan(Math.PI / n)) + 1)), 9);
     const Bv = n === 4 ? s2 * s2 : Math.round(measures({ kind, n, a: s2, b: s2, h }).baseArea * 10) / 10;
     const tri = (s2 * l) / 2;
+    const apo = s2 / (2 * Math.tan(Math.PI / n));
+    const Hf = Math.sqrt(l * l - apo * apo); // 옆면 높이가 l이 되는 각뿔의 높이 (그림 비율을 맞춰요)
     return {
       text: `밑면이 정${KOR_N[n]}인 ${name}의 밑넓이가 ${f1(Bv)}cm²이고, 옆면은 밑변 ${s2}cm, 높이 ${l}cm인 삼각형 ${n}개예요. 겉넓이는 몇 cm²일까요?`,
       answer: Bv + tri * n,
       unit: "cm²",
       solve: `밑넓이 + 옆면 ${n}개 = ${f1(Bv)} + ${s2} × ${l} ÷ 2 × ${n} = ${f1(Bv)} + ${f1(tri * n)} = ${f1(Bv + tri * n)}`,
-      fig: { kind, n, side: s2, h, baseText: `밑넓이 ${f1(Bv)}cm²`, hText: `옆면 높이 ${l}cm` },
+      fig: { kind, n, side: s2, h: Hf, baseText: `밑넓이 ${f1(Bv)}cm²`, hText: `밑변 ${s2}cm`, slant: `옆면의 높이 ${l}cm` },
     };
   }
   let Bv = rnd(3, 20);
@@ -798,8 +876,17 @@ function figScene(fig: Fig) {
   const H = fig.h * k;
   const P = fig.kind === "prism" ? prismPolys(base, 0, H) : pyramidPolys(base, H);
   P.forEach((pts, i) => polys.push({ pts, fill: i === 0 ? "#bfdbfe" : "#f6deb0", cull: true, stroke: "rgba(15,23,42,0.7)", lw: 1.6 }));
+  // 밑면은 그림에서 거의 안 보여요 → 밑넓이는 그림 아래에 (옆면 위에 쓰면 옆면의 넓이로 헷갈려요)
+  labels.push({ p: base.map((q) => v(q.x, 0, q.y)), prefer: "bottom", text: fig.baseText, color: "#1d4ed8", push: 30 });
+  if (fig.kind === "pyramid" && fig.slant) {
+    // 겉넓이 문제: 앞쪽 옆면 삼각형에 그 높이(꼭짓점 → 밑변 가운데)를 그려요 — 각뿔의 높이와 헷갈리지 않게
+    const m0 = v((base[0].x + base[1].x) / 2, 0, (base[0].y + base[1].y) / 2);
+    lines = [{ a: v(0, H, 0), b: m0, color: C_SLANT, lw: 2.5, dash: [5, 4] }];
+    labels.push({ p: v(m0.x * 0.45, H * 0.55, m0.z * 0.45), text: fig.slant, color: C_SLANT, push: 0 });
+    labels.push({ p: m0, text: fig.hText, color: "#475569", push: 18 });
+    return { polys, labels, lines };
+  }
   if (fig.kind === "pyramid") lines = [{ a: v(0, H, 0), b: v(0, 0, 0), color: AXIS_COLOR[1], lw: 2, dash: [4, 4] }];
-  labels.push({ p: v(0, 0, 0), text: fig.baseText, color: "#1d4ed8", push: 0 });
   labels.push(fig.kind === "prism" ? { p: base.map((q) => v(q.x, H / 2, q.y)), prefer: "right", text: fig.hText, color: AXIS_COLOR[1] } : { p: v(0, H * 0.6, 0), text: fig.hText, color: AXIS_COLOR[1], push: 0 });
   return { polys, labels, lines };
 }

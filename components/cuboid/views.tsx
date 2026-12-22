@@ -772,11 +772,14 @@ export function FoldView3D(props: {
         ctx.strokeStyle = red.has(d.fi) ? "#dc2626" : "rgba(15,23,42,0.75)";
         ctx.lineWidth = red.has(d.fi) ? 2.5 : 1.6;
         ctx.stroke();
-        if (props.faceName) {
+        // 비스듬히 누워 얇게 보이는 면은 이름이 삐져나와 옆 면에 반쯤 가려지니 쓰지 않아요
+        const fs = Math.round(Math.max(10, Math.min(15, Math.min(w, h) / 16))); // 휴대폰에선 작게
+        const sArea = Math.abs(d.pr.reduce((acc, p, i) => { const q = d.pr[(i + 1) % d.pr.length]; return acc + p.x * q.y - q.x * p.y; }, 0)) / 2;
+        if (props.faceName && sArea > fs * fs * 2.2) {
           // 먼 면부터 칠하니 가려진 면의 이름은 앞 면에 덮여요
           const cx = d.pr.reduce((acc, p) => acc + p.x, 0) / d.pr.length;
           const cy = d.pr.reduce((acc, p) => acc + p.y, 0) / d.pr.length;
-          ctx.font = `bold ${Math.round(Math.max(10, Math.min(15, Math.min(w, h) / 16)))}px sans-serif`; // 휴대폰에선 작게
+          ctx.font = `bold ${fs}px sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = "#1e293b";

@@ -22,6 +22,9 @@ import {
 import CubeNetQuiz from "@/components/CubeNetQuiz";
 import SolidQuiz from "@/components/SolidQuiz";
 import CuboidLab from "@/components/CuboidLab";
+import NetExplorer from "@/components/cuboid/NetExplorer";
+import { ZoomBar, clampZoom } from "@/components/cuboid/views";
+import { useWide } from "@/components/cuboid/ui";
 
 type Mode = "view" | "stack" | "net" | "section";
 
@@ -61,6 +64,8 @@ export default function SolidCanvas() {
   const [yaw, setYaw] = useState(-0.6);
   const [pitch, setPitch] = useState(0.5);
   const [auto, setAuto] = useState(true);
+  const [zoom, setZoom] = useState(1); // 확대·축소 (버튼·휠·두 손가락)
+  const wide = useWide();
   const [foldT, setFoldT] = useState(0);
   const [showFaces, setShowFaces] = useState(true);
   const [showEdges, setShowEdges] = useState(true);
@@ -83,6 +88,26 @@ export default function SolidCanvas() {
   const color = COLORS[0];
   const solid = SOLIDS.find((s) => s.id === solidId)!;
   const isBox = solid.kind === "box";
+  // 직육면체 전개도는 「전개도 탐구」 화면(학습실 ④와 같은 것)으로 보여 줘요
+  const boxNet = mode === "net" && isBox;
+  useEffect(() => {
+    if (boxNet) setAuto(false);
+  }, [boxNet]);
+  // 전개도 탐구 화면은 위쪽 버튼 줄(입체 종류) 바로 아래부터 — 화면 폭에 따라 줄 수가 달라서 재요
+  const rootRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [netTop, setNetTop] = useState(112);
+  useEffect(() => {
+    const root = rootRef.current;
+    const tabs = tabsRef.current;
+    if (!root || !tabs || !boxNet) return;
+    const on = () => setNetTop(Math.round(tabs.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8));
+    on();
+    const ro = new ResizeObserver(on);
+    ro.observe(root);
+    ro.observe(tabs);
+    return () => ro.disconnect();
+  }, [boxNet]);
 
   // 현재 입체 사양 (각기둥·각뿔은 a=밑면 크기, c=높이)
   const spec: SolidSpec = isBox
@@ -191,12 +216,33 @@ export default function SolidCanvas() {
   }, [auto]);
 
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null);
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<number | null>(null);
+  const pairDist = () => {
+    const [p, q] = [...ptrs.current.values()];
+    return Math.hypot(p.x - q.x, p.y - q.y);
+  };
   function onDown(e: React.PointerEvent) {
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     setAuto(false);
+    if (ptrs.current.size >= 2) {
+      // 두 손가락: 벌리면 크게, 오므리면 작게
+      pinchRef.current = pairDist();
+      dragRef.current = null;
+      return;
+    }
+    dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
   }
   function onMove(e: React.PointerEvent) {
+    if (ptrs.current.has(e.pointerId)) ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchRef.current != null && ptrs.current.size >= 2) {
+      const d0 = pinchRef.current;
+      const d1 = pairDist();
+      if (d0 > 0) setZoom((z) => clampZoom((z * d1) / d0));
+      pinchRef.current = d1;
+      return;
+    }
     const d = dragRef.current;
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return; // 살짝 누른 것은 '누르기'
@@ -205,6 +251,12 @@ export default function SolidCanvas() {
     setPitch(Math.max(-1.4, Math.min(1.4, d.pitch + (e.clientY - d.y) * 0.01)));
   }
   function onUp(e: React.PointerEvent) {
+    ptrs.current.delete(e.pointerId);
+    if (pinchRef.current != null) {
+      if (ptrs.current.size < 2) pinchRef.current = null;
+      dragRef.current = null;
+      return;
+    }
     const d = dragRef.current;
     dragRef.current = null;
     if (d && !d.moved && mode === "stack" && isBox) {
@@ -222,13 +274,14 @@ export default function SolidCanvas() {
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
+    if (mode === "net" && isBox) return; // 직육면체 전개도는 「전개도 탐구」 화면이 그려요
 
     const cx = size.w / 2;
     const cy = size.h / 2;
     const stackBox = mode === "stack" && isBox;
     const stackMaxH = Math.max(1, ...heights.flat());
     const maxDim = Math.max(a, b, stackBox ? stackMaxH : c, isBox ? 3 : a + 2, 3);
-    const baseScale = Math.min(size.w, size.h) / (maxDim * (stackBox ? 2.3 : 2.9));
+    let baseScale = (Math.min(size.w, size.h) / (maxDim * (stackBox ? 2.3 : 2.9))) * zoom;
     const L = norm(v(-0.4, 0.7, 0.6));
 
     const project = (p: V3) => {
@@ -252,6 +305,16 @@ export default function SolidCanvas() {
       if (isBox) faces = cuboidNetFaces(a, b, c, foldT, color).map((f) => ({ ...f, twoSided: true }));
       else if (solid.kind === "prism") faces = prismNetFaces(solid.n, a, c, color).map((f) => ({ ...f, twoSided: true }));
       else faces = pyramidNetFaces(solid.n, a, c, color).map((f) => ({ ...f, twoSided: true }));
+      // 펼친 그림이 화면 밖으로 나가지 않게: 가운데로 옮기고 크기를 맞춰요
+      const all = faces.flatMap((f) => f.pts);
+      if (all.length) {
+        const lo = v(Math.min(...all.map((p) => p.x)), Math.min(...all.map((p) => p.y)), Math.min(...all.map((p) => p.z)));
+        const hi = v(Math.max(...all.map((p) => p.x)), Math.max(...all.map((p) => p.y)), Math.max(...all.map((p) => p.z)));
+        const mid = v((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2);
+        faces = faces.map((f) => ({ ...f, pts: f.pts.map((p) => sub(p, mid)) }));
+        const R = Math.max(...all.map((p) => Math.hypot(p.x - mid.x, p.y - mid.y, p.z - mid.z)), 0.1);
+        baseScale = Math.min(baseScale, ((Math.min(size.w, size.h) * 0.42) / R) * zoom);
+      }
     } else if (stackBox) {
       // 바닥에 놓인 칸(가로 i → x, 세로 j → 앞뒤 z, 아래 줄일수록 앞) 위로 높이만큼(y) 쌓아요
       const hx = a / 2;
@@ -411,16 +474,40 @@ export default function SolidCanvas() {
       }
     }
     stackHitRef.current = stackHits;
-  }, [size, mode, solidId, a, b, c, yaw, pitch, foldT, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly]);
+  }, [size, mode, solidId, a, b, c, yaw, pitch, foldT, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly, zoom]);
 
   const seg = (active: boolean) =>
     `rounded-lg px-3 py-1.5 text-sm font-bold transition ${active ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"}`;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-gradient-to-b from-slate-50 to-slate-100">
+    <div ref={rootRef} className="relative h-full w-full overflow-hidden bg-gradient-to-b from-slate-50 to-slate-100">
       <div ref={wrapRef} className="absolute inset-0" style={{ touchAction: "none", cursor: dragRef.current ? "grabbing" : "grab" }}>
-        <canvas ref={canvasRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} className="h-full w-full" />
+        <canvas
+          ref={canvasRef}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          onWheel={(e) => setZoom((z) => clampZoom(z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)))}
+          className="h-full w-full"
+        />
       </div>
+      {!boxNet && <ZoomBar zoom={zoom} set={setZoom} className="absolute right-3 top-1/2 z-10 -translate-y-1/2 sm:top-[45%]" />}
+
+      {boxNet && (
+        <div className="absolute inset-x-0 bottom-0 z-[5] border-t border-slate-200 bg-slate-50" style={{ top: netTop }}>
+          <NetExplorer
+            key={`${a}-${b}-${c}`}
+            wide={wide}
+            initialDims={{ a, b, c }}
+            extra={
+              <button onClick={() => setNetQuiz(true)} className="mb-2 w-full rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">
+                🧩 정육면체 전개도 맞추기 퀴즈 (11가지)
+              </button>
+            }
+          />
+        </div>
+      )}
 
       {/* 상단 바 */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-3">
@@ -449,7 +536,7 @@ export default function SolidCanvas() {
       </div>
 
       {/* 입체 종류 선택 (상단 중앙) */}
-      <div className="pointer-events-auto absolute left-1/2 top-28 z-10 flex max-w-[94vw] -translate-x-1/2 flex-wrap justify-center gap-1 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur sm:top-16">
+      <div ref={tabsRef} className="pointer-events-auto absolute left-1/2 top-28 z-10 flex max-w-[94vw] -translate-x-1/2 flex-wrap justify-center gap-1 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur sm:top-16">
         {SOLIDS.map((s) => (
           <button
             key={s.id}
@@ -464,6 +551,8 @@ export default function SolidCanvas() {
         ))}
       </div>
 
+      {!boxNet && (
+        <>
       {/* 좌하단: 크기 조절 */}
       <div className="pointer-events-auto absolute bottom-3 left-3 w-[min(45vw,300px)] rounded-2xl border border-slate-200 bg-white/95 p-2.5 shadow-xl backdrop-blur sm:w-[min(86vw,300px)] sm:p-3">
         <div className="mb-2 flex items-center justify-between">
@@ -622,6 +711,8 @@ export default function SolidCanvas() {
           </>
         )}
       </div>
+        </>
+      )}
 
       {netQuiz && <CubeNetQuiz onClose={() => setNetQuiz(false)} />}
       {solidQuiz && <SolidQuiz onClose={() => setSolidQuiz(false)} />}

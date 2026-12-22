@@ -316,5 +316,20 @@ group("detectShapeKind", () => {
   assert(detectShapeKind(Lsh).name === "육각형", `ㄴ자(6각형) 인식 (got ${detectShapeKind(Lsh).name})`);
 });
 
+// ---------- 입체: 모든 면이 바깥쪽을 봐야 그림이 뒤집혀 보이지 않아요 ----------
+import { buildSolid, sub as sub3, cross as cross3, dot as dot3, v as v3, add as add3, scaleV } from "../lib/solid3d";
+group("입체 면 방향 — 각기둥·각뿔·직육면체", () => {
+  for (const [kind, n] of [["prism", 3], ["prism", 5], ["prism", 6], ["pyramid", 3], ["pyramid", 4], ["pyramid", 5], ["box", 4]] as const) {
+    const d = buildSolid({ kind, n, a: 4, b: 3, c: 2, R: 2, h: 3 }, "#000");
+    const all = d.faces.flatMap((f) => f.pts);
+    const C = scaleV(all.reduce((s, p) => add3(s, p), v3(0, 0, 0)), 1 / all.length);
+    const inward = d.faces.filter((f) => {
+      const fc = scaleV(f.pts.reduce((s, p) => add3(s, p), v3(0, 0, 0)), 1 / f.pts.length);
+      return dot3(cross3(sub3(f.pts[1], f.pts[0]), sub3(f.pts[2], f.pts[0])), sub3(fc, C)) < 0;
+    }).length;
+    assert(inward === 0, `${d.name}: 안쪽을 보는 면 0개 (got ${inward})`);
+  }
+});
+
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 if (fail > 0) process.exit(1);

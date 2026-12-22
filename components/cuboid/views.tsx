@@ -58,21 +58,59 @@ function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) =
   }, [size, ...deps]);
   return { ref, size };
 }
-// 끌기(돌리기)와 탭(누르기)을 구분
-function useDragTap(opts: { onDrag?: (dx: number, dy: number) => void; onTap?: (x: number, y: number) => void; onHover?: (x: number, y: number) => void }) {
+// 끌기(돌리기·옮기기) · 탭(누르기) · 두 손가락 벌리기/휠(확대·축소)을 구분
+function useDragTap(opts: {
+  onDrag?: (dx: number, dy: number) => void;
+  onTap?: (x: number, y: number) => void;
+  onHover?: (x: number, y: number) => void;
+  onZoom?: (factor: number) => void;
+}) {
   const st = useRef<{ x: number; y: number; lx: number; ly: number; moved: boolean } | null>(null);
+  const pts = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<number | null>(null);
   const local = (e: React.PointerEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const pairDist = () => {
+    const [a, b] = [...pts.current.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  const end = (e: React.PointerEvent, tap: boolean) => {
+    pts.current.delete(e.pointerId);
+    if (pinch.current != null) {
+      if (pts.current.size < 2) pinch.current = null;
+      st.current = null;
+      return;
+    }
+    const s = st.current;
+    st.current = null;
+    if (tap && s && !s.moved) {
+      const p = local(e);
+      opts.onTap?.(p.x, p.y);
+    }
   };
   return {
     onPointerDown: (e: React.PointerEvent) => {
       (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       const p = local(e);
+      pts.current.set(e.pointerId, p);
+      if (pts.current.size >= 2) {
+        pinch.current = pairDist();
+        st.current = null;
+        return;
+      }
       st.current = { x: p.x, y: p.y, lx: p.x, ly: p.y, moved: false };
     },
     onPointerMove: (e: React.PointerEvent) => {
       const p = local(e);
+      if (pts.current.has(e.pointerId)) pts.current.set(e.pointerId, p);
+      if (pinch.current != null && pts.current.size >= 2) {
+        const d = pairDist();
+        if (opts.onZoom && pinch.current > 0) opts.onZoom(d / pinch.current);
+        pinch.current = d;
+        return;
+      }
       const s = st.current;
       if (!s) {
         opts.onHover?.(p.x, p.y);
@@ -83,18 +121,33 @@ function useDragTap(opts: { onDrag?: (dx: number, dy: number) => void; onTap?: (
       s.lx = p.x;
       s.ly = p.y;
     },
-    onPointerUp: (e: React.PointerEvent) => {
-      const s = st.current;
-      st.current = null;
-      if (s && !s.moved) {
-        const p = local(e);
-        opts.onTap?.(p.x, p.y);
-      }
-    },
+    onPointerUp: (e: React.PointerEvent) => end(e, true),
+    onPointerCancel: (e: React.PointerEvent) => end(e, false),
     onPointerLeave: () => {
       if (!st.current) opts.onHover?.(-1, -1);
     },
+    onWheel: (e: React.WheelEvent) => {
+      if (opts.onZoom) opts.onZoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    },
   };
+}
+export const clampZoom = (z: number) => Math.max(0.4, Math.min(3, z));
+// 확대·축소 버튼 (− 100% +) — 가운데 숫자를 누르면 화면에 맞춰요
+export function ZoomBar({ zoom, set, className = "absolute bottom-2 right-2 z-10" }: { zoom: number; set: (z: number) => void; className?: string }) {
+  const btn = "grid h-8 w-8 place-items-center rounded-lg text-lg font-extrabold text-slate-600 hover:bg-slate-100 active:bg-slate-200";
+  return (
+    <div className={`${className} flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white/95 p-0.5 shadow`}>
+      <button onClick={() => set(clampZoom(zoom / 1.25))} className={btn} aria-label="작게 보기" title="작게 보기">
+        −
+      </button>
+      <button onClick={() => set(1)} className="min-w-[40px] rounded-lg px-1 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-100" title="화면에 맞추기">
+        {Math.round(zoom * 100)}%
+      </button>
+      <button onClick={() => set(clampZoom(zoom * 1.25))} className={btn} aria-label="크게 보기" title="크게 보기">
+        +
+      </button>
+    </div>
+  );
 }
 const segDist = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
   const dx = bx - ax;
@@ -205,6 +258,7 @@ export type CuboidViewProps = {
   pickKinds?: CPick["kind"][];
   onPick?: (p: CPick | null) => void;
   zoom?: number;
+  onZoom?: (z: number) => void;
 };
 export function CuboidView(props: CuboidViewProps) {
   const { dims, yaw, pitch, look } = props;
@@ -399,6 +453,7 @@ export function CuboidView(props: CuboidViewProps) {
   const handlers = useDragTap({
     onDrag: props.onView ? (dx, dy) => props.onView!(yaw + dx * 0.01, Math.max(-1.45, Math.min(1.45, pitch + dy * 0.01))) : undefined,
     onTap: (x, y) => props.onPick?.(pickCuboid(dims, yaw, pitch, size.w, size.h, x, y, props.pickKinds ?? [], props.zoom)),
+    onZoom: props.onZoom ? (f) => props.onZoom!(clampZoom((props.zoom ?? 1) * f)) : undefined,
   });
   return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onView ? "grab" : props.onPick ? "pointer" : "default" }} />;
 }
@@ -419,12 +474,12 @@ export function elementCenter(d: Dims, p: CPick): V3 {
 // ---------- 펼친 전개도 (종이처럼) ----------
 export type NPick = { kind: "pt" | "cut" | "hinge" | "face"; i: number };
 export const NET_BASE = "#fdf6e3"; // 종이 느낌
-function netFit(info: { faces: Rect[] }, w: number, h: number, pad = 36) {
+function netFit(info: { faces: Rect[] }, w: number, h: number, pad = 36, zoom = 1, pan = { x: 0, y: 0 }) {
   const W = Math.max(...info.faces.map((f) => f.x + f.w));
   const H = Math.max(...info.faces.map((f) => f.y + f.h));
-  const s = Math.min((w - pad * 2) / Math.max(W, 0.1), (h - pad * 2) / Math.max(H, 0.1));
-  const ox = (w - W * s) / 2;
-  const oy = (h - H * s) / 2;
+  const s = Math.min((w - pad * 2) / Math.max(W, 0.1), (h - pad * 2) / Math.max(H, 0.1)) * zoom;
+  const ox = (w - W * s) / 2 + pan.x;
+  const oy = (h - H * s) / 2 + pan.y;
   return { s, P: (x: number, y: number) => ({ x: ox + x * s, y: oy + y * s }) };
 }
 export function NetView2D(props: {
@@ -437,18 +492,27 @@ export function NetView2D(props: {
   cutColor?: (string | null)[];
   hingeColor?: (string | null)[];
   onPick?: (p: NPick | null) => void;
+  pickFacesOnly?: boolean; // 한 면씩 접기: 점·선 대신 면만 골라요
+  zoom?: number;
+  onZoom?: (z: number) => void;
 }) {
   const { info } = props;
+  const zoom = props.zoom ?? 1;
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  useEffect(() => setPan({ x: 0, y: 0 }), [info, zoom === 1]); // eslint-disable-line react-hooks/exhaustive-deps
   const { ref, size } = useCanvas(
     (ctx, w, h) => {
-      const { P } = netFit(info, w, h);
+      const pad = Math.min(36, Math.max(24, Math.min(w, h) * 0.1)); // 좁은 휴대폰 화면에선 여백을 줄여요 (점 이름이 잘리지 않을 만큼은 남겨요)
+      const { P, s: unit } = netFit(info, w, h, pad, zoom, pan);
+      const dotR = Math.max(4, Math.min(7, unit * 0.16)); // 칸이 작으면 점도 작게
+      const faceFont = Math.round(Math.max(11, Math.min(18, unit * 0.5)));
       info.faces.forEach((f, fi) => {
         const a = P(f.x, f.y);
         const b = P(f.x + f.w, f.y + f.h);
         ctx.fillStyle = props.faceFill?.[fi] ?? NET_BASE;
         ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
         if (props.faceNames) {
-          ctx.font = "bold 18px sans-serif";
+          ctx.font = `bold ${faceFont}px sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = props.faceFill?.[fi] ? "#0f172a" : "#334155";
@@ -513,7 +577,7 @@ export function NetView2D(props: {
         const col = props.ptColor?.[i] ?? null;
         if (col || props.ptNames) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, col ? 7 : 3.5, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, col ? dotR : 3.5, 0, Math.PI * 2);
           ctx.fillStyle = col ?? "#0f172a";
           ctx.fill();
           if (col) {
@@ -551,14 +615,16 @@ export function NetView2D(props: {
         ctx.textBaseline = "alphabetic";
       });
     },
-    [info, props.ptNames, props.faceNames, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor]
+    [info, props.ptNames, props.faceNames, props.lengths, props.faceFill, props.ptColor, props.cutColor, props.hingeColor, zoom, pan]
   );
   const handlers = useDragTap({
+    onDrag: (dx, dy) => setPan((p) => ({ x: p.x + dx, y: p.y + dy })),
+    onZoom: props.onZoom ? (f) => props.onZoom!(clampZoom(zoom * f)) : undefined,
     onTap: (x, y) => {
       if (!props.onPick) return;
-      const { P } = netFit(info, size.w, size.h);
+      const { P } = netFit(info, size.w, size.h, Math.min(36, Math.max(24, Math.min(size.w, size.h) * 0.1)), zoom, pan);
       let best: NPick | null = null;
-      let bd = 16;
+      let bd = props.pickFacesOnly ? -1 : 16;
       info.pts.forEach((pt, i) => {
         const p = P(pt.x, pt.y);
         const dd = Math.hypot(p.x - x, p.y - y);
@@ -568,7 +634,7 @@ export function NetView2D(props: {
         }
       });
       if (best) return props.onPick(best);
-      bd = 12;
+      bd = props.pickFacesOnly ? -1 : 12;
       info.cuts.forEach((e, i) => {
         const a = P(info.pts[e.p].x, info.pts[e.p].y);
         const b = P(info.pts[e.q].x, info.pts[e.q].y);
@@ -596,14 +662,18 @@ export function NetView2D(props: {
       props.onPick(fi >= 0 ? { kind: "face", i: fi } : null);
     },
   });
-  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onPick ? "pointer" : "default" }} />;
+  return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onPick ? "pointer" : "grab" }} />;
 }
 
 // ---------- 접히는 전개도 (3D) ----------
 export const FOLD_VIEW = { yaw: -0.55, pitch: 0.82 };
 export function FoldView3D(props: {
   faces: NetFace[];
-  t: number;
+  t: number | number[]; // 배열이면 면마다 접은 정도
+  zoom?: number;
+  onZoom?: (z: number) => void;
+  trails?: { fi: number; x: number; y: number; color: string }[]; // 점이 지나온 길
+  cornerTags?: { fi: number; x: number; y: number; text: string; color: string }[]; // 접힌 꼭짓점에 모인 점 이름
   yaw: number;
   pitch: number;
   onView?: (yaw: number, pitch: number) => void;
@@ -624,7 +694,9 @@ export function FoldView3D(props: {
       const ext = (k: "x" | "y" | "z") => Math.max(...done.map((p) => p[k])) - Math.min(...done.map((p) => p[k]));
       const s0 = Math.min(w, h) / (Math.max(W, H) * 1.45);
       const s1 = Math.min(w, h) / (Math.hypot(ext("x"), ext("y"), ext("z")) * 1.35);
-      const s = s0 + (Math.max(s0, s1) - s0) * t * t;
+      const others = faces.map((f, i) => (f.parent >= 0 ? (Array.isArray(t) ? t[i] ?? 0 : t) : null)).filter((x): x is number => x != null);
+      const tAvg = others.length ? Math.min(...others) : 0; // 모두 접혀야 상자 크기로 확대
+      const s = (s0 + (Math.max(s0, s1) - s0) * tAvg * tAvg) * (props.zoom ?? 1);
       const F = faces.map((_, fi) => foldFace(faces, fi, t));
       const all = F.flat();
       const mid = v(
@@ -669,6 +741,30 @@ export function FoldView3D(props: {
           ctx.textBaseline = "alphabetic";
         }
       }
+      // 점이 지나온 길 (펼친 자리 → 지금 자리)
+      for (const tr of props.trails ?? []) {
+        const path: { x: number; y: number }[] = [];
+        for (let k = 0; k <= 24; k++) {
+          const f = k / 24;
+          const tk = Array.isArray(t) ? t.map((x) => x * f) : t * f;
+          path.push(proj(foldPoint(faces, tr.fi, tr.x, tr.y, tk)));
+        }
+        if (Math.hypot(path[0].x - path[24].x, path[0].y - path[24].y) < 3) continue;
+        ctx.save();
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = tr.color;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        path.forEach((q, k) => (k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(path[0].x, path[0].y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = tr.color;
+        ctx.fill();
+        ctx.restore();
+      }
       for (const sg of props.segs ?? []) {
         const a = proj(foldPoint(faces, sg.fi, sg.a.x, sg.a.y, t));
         const b = proj(foldPoint(faces, sg.fi, sg.b.x, sg.b.y, t));
@@ -681,10 +777,33 @@ export function FoldView3D(props: {
         ctx.stroke();
         ctx.lineCap = "butt";
       }
+      // 모서리 끝(꼭짓점)마다 모인 점 이름 — 상자 가운데에서 바깥쪽으로, 뒤쪽은 흐리게
+      const center = proj(mid);
+      for (const tg of props.cornerTags ?? []) {
+        const p = proj(foldPoint(faces, tg.fi, tg.x, tg.y, t));
+        const dx = p.x - center.x;
+        const dy = p.y - center.y;
+        const L = Math.hypot(dx, dy) || 1;
+        const x = p.x + (dx / L) * 26;
+        const y = p.y + (dy / L) * 26;
+        ctx.save();
+        ctx.globalAlpha = p.z < center.z - 0.05 ? 0.45 : 1;
+        ctx.font = "bold 13px sans-serif";
+        const tw = ctx.measureText(tg.text).width;
+        ctx.fillStyle = tg.color;
+        ctx.beginPath();
+        ctx.roundRect(x - tw / 2 - 6, y - 11, tw + 12, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tg.text, x, y + 0.5);
+        ctx.restore();
+      }
       for (const pt of props.points ?? []) {
         const p = proj(foldPoint(faces, pt.fi, pt.x, pt.y, t));
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, Math.max(4, Math.min(7, Math.min(w, h) / 45)), 0, Math.PI * 2);
         ctx.fillStyle = pt.color;
         ctx.fill();
         ctx.strokeStyle = "#ffffff";
@@ -692,10 +811,11 @@ export function FoldView3D(props: {
         ctx.stroke();
       }
     },
-    [faces, t, yaw, pitch, props.faceFill, props.faceName, props.points, props.segs, props.red]
+    [faces, t, yaw, pitch, props.faceFill, props.faceName, props.points, props.segs, props.red, props.zoom, props.trails, props.cornerTags]
   );
   const handlers = useDragTap({
     onDrag: props.onView ? (dx, dy) => props.onView!(yaw + dx * 0.01, Math.max(-1.45, Math.min(1.45, pitch + dy * 0.01))) : undefined,
+    onZoom: props.onZoom ? (f) => props.onZoom!(clampZoom((props.zoom ?? 1) * f)) : undefined,
   });
   return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onView ? "grab" : "default" }} />;
 }

@@ -142,6 +142,17 @@ function nGon(n: number, R: number, yy: number): V3[] {
   return pts;
 }
 
+// 모든 면이 바깥쪽을 보도록 점 순서를 맞춰요 (그림에서 앞면만 그리기 때문에 안쪽을 보면 입체가 뒤집혀 보여요)
+function outward(faces: Face[]): Face[] {
+  const all = faces.flatMap((f) => f.pts);
+  const C = scaleV(all.reduce((s, p) => add(s, p), v(0, 0, 0)), 1 / all.length);
+  return faces.map((f) => {
+    const fc = scaleV(f.pts.reduce((s, p) => add(s, p), v(0, 0, 0)), 1 / f.pts.length);
+    const n = cross(sub(f.pts[1], f.pts[0]), sub(f.pts[2], f.pts[0]));
+    return dot(n, sub(fc, C)) < 0 ? { ...f, pts: [...f.pts].reverse() } : f;
+  });
+}
+
 export function buildSolid(spec: SolidSpec, color: string): SolidData {
   if (spec.kind === "box") {
     const { a, b, c } = spec;
@@ -183,7 +194,7 @@ export function buildSolid(spec: SolidSpec, color: string): SolidData {
     const surface = 2 * baseArea + n * side * h;
     const volume = baseArea * h;
     return {
-      faces,
+      faces: outward(faces),
       edges,
       corners: [...bot, ...top],
       counts: { faces: n + 2, edges: 3 * n, verts: 2 * n },
@@ -212,7 +223,7 @@ export function buildSolid(spec: SolidSpec, color: string): SolidData {
   const surface = baseArea + 0.5 * n * side * slant;
   const volume = (baseArea * h) / 3;
   return {
-    faces,
+    faces: outward(faces),
     edges,
     corners: [...base, apex],
     counts: { faces: n + 1, edges: 2 * n, verts: n + 1 },

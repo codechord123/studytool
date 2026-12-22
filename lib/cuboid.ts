@@ -331,19 +331,33 @@ export function hingeSegment(f: NetFace): [{ x: number; y: number }, { x: number
   }
 }
 // t: 0 = 펼침, 1 = 다 접음 (모든 접는 선을 90°×t). 안쪽 면부터 차례로 돌려요
-export function foldPoint(faces: NetFace[], fi: number, x: number, y: number, t: number): V3 {
+// t가 배열이면 면마다 따로 접은 정도(한 면씩 접기). 그림이 바깥쪽에 오도록 종이 아래쪽으로 접어요
+export function foldPoint(faces: NetFace[], fi: number, x: number, y: number, t: number | number[]): V3 {
   let P = v(x, 0, y);
-  const ang = -(t * Math.PI) / 2; // 그림이 바깥쪽에 오도록 종이 아래쪽으로 접어요
   let f = fi;
   let guard = 0;
   while (faces[f] && faces[f].parent >= 0 && guard++ < 20) {
     const h = hingeOf(faces[f]);
-    P = rotateAboutAxis(P, h.p, h.k, ang);
+    const tf = Array.isArray(t) ? t[f] ?? 0 : t;
+    P = rotateAboutAxis(P, h.p, h.k, -(tf * Math.PI) / 2);
     f = faces[f].parent;
   }
   return P;
 }
-export const foldFace = (faces: NetFace[], fi: number, t: number): V3[] => rectCorners(faces[fi]).map((p) => foldPoint(faces, fi, p.x, p.y, t));
+export const foldFace = (faces: NetFace[], fi: number, t: number | number[]): V3[] => rectCorners(faces[fi]).map((p) => foldPoint(faces, fi, p.x, p.y, t));
+// 접으면 같은 꼭짓점이 되는 점끼리 같은 번호 (꼭짓점 색 스티커용)
+export function cornerGroups(info: NetInfo): number[] {
+  const keys: string[] = [];
+  return info.folded.map((p) => {
+    const k = `${Math.round(p.x * 100)},${Math.round(p.y * 100)},${Math.round(p.z * 100)}`;
+    let g = keys.indexOf(k);
+    if (g < 0) {
+      keys.push(k);
+      g = keys.length - 1;
+    }
+    return g;
+  });
+}
 
 // ===== 전개도 분석: 이름 · 만나는 점 · 겹치는 선분 · 평행한 면 · 판정 =====
 export const NET_PT_NAMES = ["ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];

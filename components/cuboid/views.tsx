@@ -695,15 +695,24 @@ export function FoldView3D(props: {
       const s0 = Math.min(w, h) / (Math.max(W, H) * 1.45);
       const s1 = Math.min(w, h) / (Math.hypot(ext("x"), ext("y"), ext("z")) * 1.35);
       const others = faces.map((f, i) => (f.parent >= 0 ? (Array.isArray(t) ? t[i] ?? 0 : t) : null)).filter((x): x is number => x != null);
-      const tAvg = others.length ? Math.min(...others) : 0; // 모두 접혀야 상자 크기로 확대
-      const s = (s0 + (Math.max(s0, s1) - s0) * tAvg * tAvg) * (props.zoom ?? 1);
+      const tMin = others.length ? Math.min(...others) : 0;
+      const tMax = others.length ? Math.max(...others) : 0;
+      // 접는 동안은 펼친 종이가 다 보이는 크기 그대로, 거의 다 접혔을 때(70%~) 상자 크기로 부드럽게 확대
+      const u = Math.max(0, Math.min(1, (tMin - 0.7) / 0.3));
+      const e = u * u * (3 - 2 * u);
+      const s = (s0 + (Math.max(s0, s1) - s0) * e) * (props.zoom ?? 1);
       const F = faces.map((_, fi) => foldFace(faces, fi, t));
+      const F0 = faces.map((_, fi) => foldFace(faces, fi, 0)); // 펼친 자리
       const all = F.flat();
-      const mid = v(
-        (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2,
-        (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2,
-        (Math.min(...all.map((p) => p.z)) + Math.max(...all.map((p) => p.z))) / 2
-      );
+      const bboxMid = (P: V3[]) =>
+        v(
+          (Math.min(...P.map((p) => p.x)) + Math.max(...P.map((p) => p.x))) / 2,
+          (Math.min(...P.map((p) => p.y)) + Math.max(...P.map((p) => p.y))) / 2,
+          (Math.min(...P.map((p) => p.z)) + Math.max(...P.map((p) => p.z))) / 2
+        );
+      const mA = bboxMid([...all, ...F0.flat()]); // 펼친 종이와 접는 중인 모양이 함께 보이게
+      const mB = bboxMid(all);
+      const mid = v(mA.x + (mB.x - mA.x) * e, mA.y + (mB.y - mA.y) * e, mA.z + (mB.z - mA.z) * e);
       const proj = (p: V3) => {
         const r = rotate(v(p.x - mid.x, p.y - mid.y, p.z - mid.z), yaw, pitch);
         return { x: w / 2 + r.x * s, y: h / 2 - r.y * s, z: r.z };
@@ -716,20 +725,39 @@ export function FoldView3D(props: {
         const pr = pts.map(proj);
         return { fi, pr, z: pr.reduce((acc, p) => acc + p.z, 0) / 4, front: nr.z > 0, light: 0.8 + 0.25 * Math.abs(dot(n, L)) };
       }).sort((p, q) => p.z - q.z);
+      // 책상 위에 남은 펼친 종이 자리(흐린 점선) — 점이 지나는 길이 여기서 출발해요
+      const ghostA = tMax > 0.01 ? 1 - e : 0;
+      if (ghostA > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = ghostA;
+        ctx.setLineDash([5, 5]);
+        for (const pts of F0) {
+          const pr = pts.map(proj);
+          ctx.beginPath();
+          pr.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.fillStyle = "rgba(148,163,184,0.10)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(100,116,139,0.55)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       const red = new Set(props.red ?? []);
       for (const d of list) {
         ctx.beginPath();
         d.pr.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
         ctx.closePath();
         const base = red.has(d.fi) ? "#fca5a5" : props.faceFill?.[d.fi] ?? NET_BASE;
-        ctx.fillStyle = shade(base.startsWith("#") ? base : NET_BASE, d.front ? d.light : d.light * 0.78);
-        ctx.globalAlpha = 0.93;
+        // 종이 양쪽에 같은 그림이 있다고 보고 앞뒤 구분 없이 칠해요 (위로 접으면 바깥쪽이 종이 뒷면이라서)
+        ctx.fillStyle = shade(base.startsWith("#") ? base : NET_BASE, d.light);
         ctx.fill();
-        ctx.globalAlpha = 1;
         ctx.strokeStyle = red.has(d.fi) ? "#dc2626" : "rgba(15,23,42,0.75)";
         ctx.lineWidth = red.has(d.fi) ? 2.5 : 1.6;
         ctx.stroke();
-        if (props.faceName && d.front) {
+        if (props.faceName) {
+          // 먼 면부터 칠하니 가려진 면의 이름은 앞 면에 덮여요
           const cx = d.pr.reduce((acc, p) => acc + p.x, 0) / 4;
           const cy = d.pr.reduce((acc, p) => acc + p.y, 0) / 4;
           ctx.font = "bold 15px sans-serif";

@@ -331,7 +331,8 @@ export function hingeSegment(f: NetFace): [{ x: number; y: number }, { x: number
   }
 }
 // t: 0 = 펼침, 1 = 다 접음 (모든 접는 선을 90°×t). 안쪽 면부터 차례로 돌려요
-// t가 배열이면 면마다 따로 접은 정도(한 면씩 접기). 그림이 바깥쪽에 오도록 종이 아래쪽으로 접어요
+// t가 배열이면 면마다 따로 접은 정도(한 면씩 접기).
+// 책상 위의 종이처럼 바닥 면은 그대로 두고 나머지 면을 위로 접어 올려요 (바닥 면 = 「아래」)
 export function foldPoint(faces: NetFace[], fi: number, x: number, y: number, t: number | number[]): V3 {
   let P = v(x, 0, y);
   let f = fi;
@@ -339,7 +340,7 @@ export function foldPoint(faces: NetFace[], fi: number, x: number, y: number, t:
   while (faces[f] && faces[f].parent >= 0 && guard++ < 20) {
     const h = hingeOf(faces[f]);
     const tf = Array.isArray(t) ? t[f] ?? 0 : t;
-    P = rotateAboutAxis(P, h.p, h.k, -(tf * Math.PI) / 2);
+    P = rotateAboutAxis(P, h.p, h.k, (tf * Math.PI) / 2);
     f = faces[f].parent;
   }
   return P;

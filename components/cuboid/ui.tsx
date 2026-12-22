@@ -103,10 +103,12 @@ export function ViewReset({ onReset, label = "↺ 처음 방향으로" }: { onRe
 
 // 두 칸 배치(펼친 그림 · 접히는 그림) + 패널
 // 두 그림 + 설명 패널. sideOnPhone: 좁은 휴대폰에서도 두 그림을 나란히 (위아래로 놓으면 너무 납작해져서)
-export function Split({ wide, a, b, panel, sideOnPhone = false }: { wide: boolean; a: React.ReactNode; b: React.ReactNode; panel: React.ReactNode; sideOnPhone?: boolean }) {
+export function Split({ wide, a, b, panel, sideOnPhone = false }: { wide: boolean; a: React.ReactNode; b?: React.ReactNode; panel: React.ReactNode; sideOnPhone?: boolean }) {
+  // b가 없으면 그림 하나를 크게
+  const grid = !b ? "grid-cols-1 grid-rows-1" : sideOnPhone ? "grid-cols-2 grid-rows-1" : "grid-cols-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1";
   return (
     <div className={`flex h-full min-h-0 ${wide ? "flex-row" : "flex-col"}`}>
-      <div className={`grid min-h-0 flex-1 gap-2 p-2 ${sideOnPhone ? "grid-cols-2 grid-rows-1" : "grid-cols-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1"}`}>
+      <div className={`grid min-h-0 flex-1 gap-2 p-2 ${grid}`}>
         {a}
         {b}
       </div>

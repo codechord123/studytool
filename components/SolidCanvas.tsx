@@ -10,9 +10,6 @@ import {
   norm,
   dot,
   cuboidFaces,
-  cuboidNetFaces,
-  prismNetFaces,
-  pyramidNetFaces,
   buildSolid,
   sectionAtY,
   areaXZ,
@@ -23,10 +20,12 @@ import CubeNetQuiz from "@/components/CubeNetQuiz";
 import SolidQuiz from "@/components/SolidQuiz";
 import CuboidLab from "@/components/CuboidLab";
 import NetExplorer from "@/components/cuboid/NetExplorer";
+import PolyNetExplorer from "@/components/solid/PolyNetExplorer";
+import MeasureLab from "@/components/solid/MeasureLab";
 import { ZoomBar, clampZoom } from "@/components/cuboid/views";
 import { useWide } from "@/components/cuboid/ui";
 
-type Mode = "view" | "stack" | "net" | "section";
+type Mode = "view" | "stack" | "net" | "section" | "measure";
 
 const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb7185"];
 
@@ -66,7 +65,6 @@ export default function SolidCanvas() {
   const [auto, setAuto] = useState(true);
   const [zoom, setZoom] = useState(1); // 확대·축소 (버튼·휠·두 손가락)
   const wide = useWide();
-  const [foldT, setFoldT] = useState(0);
   const [showFaces, setShowFaces] = useState(true);
   const [showEdges, setShowEdges] = useState(true);
   const [showVerts, setShowVerts] = useState(true);
@@ -88,14 +86,26 @@ export default function SolidCanvas() {
   const color = COLORS[0];
   const solid = SOLIDS.find((s) => s.id === solidId)!;
   const isBox = solid.kind === "box";
-  // 직육면체 전개도는 「전개도 탐구」 화면(학습실 ④와 같은 것)으로 보여 줘요
-  const boxNet = mode === "net" && isBox;
+  // 전개도·겉넓이·부피는 아래쪽 전체를 덮는 탐구 화면으로 보여 줘요 (직육면체 전개도 = 학습실 ④와 같은 것)
+  const boxNet = mode === "net" || mode === "measure";
   useEffect(() => {
     if (boxNet) setAuto(false);
   }, [boxNet]);
   // 전개도 탐구 화면은 위쪽 버튼 줄(입체 종류) 바로 아래부터 — 화면 폭에 따라 줄 수가 달라서 재요
   const rootRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  // 위쪽 버튼 줄은 화면 폭에 따라 여러 줄로 접혀요 → 그 아래에 입체 종류 줄을 놓아요 (겹쳐서 버튼이 가려지지 않게)
+  const barRef = useRef<HTMLDivElement>(null);
+  const [tabsTop, setTabsTop] = useState(64);
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const on = () => setTabsTop(Math.round(bar.getBoundingClientRect().height) - 4);
+    on();
+    const ro = new ResizeObserver(on);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
   const [netTop, setNetTop] = useState(112);
   useEffect(() => {
     const root = rootRef.current;
@@ -107,7 +117,7 @@ export default function SolidCanvas() {
     ro.observe(root);
     ro.observe(tabs);
     return () => ro.disconnect();
-  }, [boxNet]);
+  }, [boxNet, tabsTop]);
 
   // 현재 입체 사양 (각기둥·각뿔은 a=밑면 크기, c=높이)
   const spec: SolidSpec = isBox
@@ -274,7 +284,7 @@ export default function SolidCanvas() {
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
-    if (mode === "net" && isBox) return; // 직육면체 전개도는 「전개도 탐구」 화면이 그려요
+    if (boxNet) return; // 전개도·겉넓이·부피는 탐구 화면이 그려요
 
     const cx = size.w / 2;
     const cy = size.h / 2;
@@ -297,24 +307,9 @@ export default function SolidCanvas() {
 
     type Draw = { pts: V3[]; color: string; label?: string; twoSided: boolean; cell?: [number, number] };
     let faces: Draw[] = [];
-    const isNet = mode === "net";
     const isSection = mode === "section";
     if (mode === "view" || (mode === "stack" && !isBox) || isSection) {
       faces = data.faces.map((f) => ({ ...f, twoSided: isSection }));
-    } else if (isNet) {
-      if (isBox) faces = cuboidNetFaces(a, b, c, foldT, color).map((f) => ({ ...f, twoSided: true }));
-      else if (solid.kind === "prism") faces = prismNetFaces(solid.n, a, c, color).map((f) => ({ ...f, twoSided: true }));
-      else faces = pyramidNetFaces(solid.n, a, c, color).map((f) => ({ ...f, twoSided: true }));
-      // 펼친 그림이 화면 밖으로 나가지 않게: 가운데로 옮기고 크기를 맞춰요
-      const all = faces.flatMap((f) => f.pts);
-      if (all.length) {
-        const lo = v(Math.min(...all.map((p) => p.x)), Math.min(...all.map((p) => p.y)), Math.min(...all.map((p) => p.z)));
-        const hi = v(Math.max(...all.map((p) => p.x)), Math.max(...all.map((p) => p.y)), Math.max(...all.map((p) => p.z)));
-        const mid = v((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2);
-        faces = faces.map((f) => ({ ...f, pts: f.pts.map((p) => sub(p, mid)) }));
-        const R = Math.max(...all.map((p) => Math.hypot(p.x - mid.x, p.y - mid.y, p.z - mid.z)), 0.1);
-        baseScale = Math.min(baseScale, ((Math.min(size.w, size.h) * 0.42) / R) * zoom);
-      }
     } else if (stackBox) {
       // 바닥에 놓인 칸(가로 i → x, 세로 j → 앞뒤 z, 아래 줄일수록 앞) 위로 높이만큼(y) 쌓아요
       const hx = a / 2;
@@ -390,13 +385,13 @@ export default function SolidCanvas() {
         for (let i = 1; i < d.proj.length; i++) ctx.lineTo(d.proj[i].x, d.proj[i].y);
         ctx.closePath();
         ctx.fillStyle = shade(d.f.color, Math.min(1.15, d.bright));
-        ctx.globalAlpha = isSection ? 0.22 : isNet ? 0.92 : 1;
+        ctx.globalAlpha = isSection ? 0.22 : 1;
         ctx.fill();
         ctx.globalAlpha = 1;
         ctx.strokeStyle = isSection ? "rgba(15,23,42,0.25)" : "rgba(15,23,42,0.55)";
         ctx.lineWidth = 1;
         ctx.stroke();
-        if (showNames && !isSection && !stackBox && d.f.label && (d.facing || isNet)) {
+        if (showNames && !isSection && !stackBox && d.f.label && d.facing) {
           const ccx = d.proj.reduce((s, p) => s + p.x, 0) / d.proj.length;
           const ccy = d.proj.reduce((s, p) => s + p.y, 0) / d.proj.length;
           ctx.font = "bold 12px sans-serif";
@@ -474,7 +469,7 @@ export default function SolidCanvas() {
       }
     }
     stackHitRef.current = stackHits;
-  }, [size, mode, solidId, a, b, c, yaw, pitch, foldT, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly, zoom]);
+  }, [size, mode, solidId, a, b, c, yaw, pitch, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly, zoom]);
 
   const seg = (active: boolean) =>
     `rounded-lg px-3 py-1.5 text-sm font-bold transition ${active ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"}`;
@@ -496,31 +491,38 @@ export default function SolidCanvas() {
 
       {boxNet && (
         <div className="absolute inset-x-0 bottom-0 z-[5] border-t border-slate-200 bg-slate-50" style={{ top: netTop }}>
-          <NetExplorer
-            key={`${a}-${b}-${c}`}
-            wide={wide}
-            initialDims={{ a, b, c }}
-            extra={
-              <button onClick={() => setNetQuiz(true)} className="mb-2 w-full rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">
-                🧩 정육면체 전개도 맞추기 퀴즈 (11가지)
-              </button>
-            }
-          />
+          {mode === "measure" ? (
+            <MeasureLab key={solidId} wide={wide} kind={solid.kind} n={solid.n} init={{ a, b, c }} />
+          ) : isBox ? (
+            <NetExplorer
+              key={`${a}-${b}-${c}`}
+              wide={wide}
+              initialDims={{ a, b, c }}
+              extra={
+                <button onClick={() => setNetQuiz(true)} className="mb-2 w-full rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">
+                  🧩 정육면체 전개도 맞추기 퀴즈 (11가지)
+                </button>
+              }
+            />
+          ) : (
+            <PolyNetExplorer key={solidId} wide={wide} kind={solid.kind as "prism" | "pyramid"} n={solid.n} side={solid.kind === "prism" ? 2 : 3} height={3} />
+          )}
         </div>
       )}
 
       {/* 상단 바 */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-3">
+      <div ref={barRef} className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-3">
         <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 px-3 py-2 shadow-lg backdrop-blur">
           <a href="/" className="whitespace-nowrap text-sm font-bold text-slate-400 hover:text-slate-700" title="평면 도형 학습으로">← 평면</a>
           <span className="mx-1 h-5 w-px bg-slate-200" />
-          <span className="whitespace-nowrap text-base font-extrabold text-slate-800">🧊 <span className="hidden sm:inline">임선생의 도형학습 · </span>입체</span>
+          <span className="whitespace-nowrap text-base font-extrabold text-slate-800">🧊 <span className="hidden xl:inline">임선생의 도형학습 · </span>입체</span>
         </div>
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur">
           <button onClick={() => setMode("view")} className={seg(mode === "view")} title="입체보기">📦<span className="hidden sm:inline"> 입체보기</span></button>
           <button onClick={() => setMode("stack")} className={seg(mode === "stack")} title="쌓기나무">🧊<span className="hidden sm:inline"> 쌓기나무</span></button>
           <button onClick={() => setMode("net")} className={seg(mode === "net")} title="전개도">📄<span className="hidden sm:inline"> 전개도</span></button>
           <button onClick={() => setMode("section")} className={seg(mode === "section")} title="단면">✂️<span className="hidden sm:inline"> 단면</span></button>
+          <button onClick={() => setMode("measure")} className={seg(mode === "measure")} title="겉넓이·부피">📐<span className="hidden sm:inline"> 겉넓이·부피</span></button>
           <button
             onClick={() => {
               setLab(true);
@@ -536,7 +538,7 @@ export default function SolidCanvas() {
       </div>
 
       {/* 입체 종류 선택 (상단 중앙) */}
-      <div ref={tabsRef} className="pointer-events-auto absolute left-1/2 top-28 z-10 flex max-w-[94vw] -translate-x-1/2 flex-wrap justify-center gap-1 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur sm:top-16">
+      <div ref={tabsRef} style={{ top: tabsTop }} className="pointer-events-auto absolute left-1/2 z-10 flex max-w-[94vw] -translate-x-1/2 flex-wrap justify-center gap-1 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur">
         {SOLIDS.map((s) => (
           <button
             key={s.id}
@@ -621,32 +623,7 @@ export default function SolidCanvas() {
 
       {/* 우하단: 정보/도구 */}
       <div className="pointer-events-auto absolute bottom-3 right-3 w-[min(45vw,300px)] rounded-2xl border border-slate-200 bg-white/95 p-2.5 shadow-xl backdrop-blur sm:w-[min(86vw,300px)] sm:p-3">
-        {mode === "net" ? (
-          <>
-            <div className="mb-2 text-sm font-extrabold text-slate-700">📄 {data.name} 전개도</div>
-            {isBox ? (
-              <>
-                <input type="range" min={0} max={100} value={Math.round(foldT * 100)} onChange={(e) => setFoldT(parseInt(e.target.value) / 100)} className="w-full accent-indigo-600" />
-                <div className="mt-1 flex justify-between text-xs font-bold text-slate-500">
-                  <button onClick={() => setFoldT(0)} className="hover:text-indigo-600">펼치기</button>
-                  <span>{Math.round(foldT * 100)}%</span>
-                  <button onClick={() => setFoldT(1)} className="hover:text-indigo-600">접기 ▶</button>
-                </div>
-                <div className="mt-2 text-xs leading-relaxed text-slate-500">슬라이더로 전개도가 상자로 접히는 걸 관찰해요. 면 {data.counts.faces}개가 어떻게 모이는지 보세요!</div>
-                <button
-                  onClick={() => setNetQuiz(true)}
-                  className="mt-2 w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700"
-                >
-                  🧩 전개도 맞추기 퀴즈 (11가지)
-                </button>
-              </>
-            ) : (
-              <div className="text-xs leading-relaxed text-slate-500">
-                펼친 전개도예요. 옆면 <b className="text-slate-800">{solid.n}개</b> + 밑면이 모여 {data.name}을 만들어요. <span className="text-slate-400">(접기 애니메이션은 직육면체에서)</span>
-              </div>
-            )}
-          </>
-        ) : mode === "section" ? (
+        {mode === "section" ? (
           <>
             <div className="mb-2 text-sm font-extrabold text-slate-700">✂️ 단면 (수평으로 자르기)</div>
             <input type="range" min={-95} max={95} value={Math.round(cutY * 100)} onChange={(e) => setCutY(parseInt(e.target.value) / 100)} className="w-full accent-rose-500" />

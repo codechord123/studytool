@@ -44,8 +44,9 @@ import {
 } from "@/components/cuboid/views";
 import { useWide, useFold, Chip, Toggle, Goal, Card, DimSliders, ViewReset, Split, Pane, FoldControls } from "@/components/cuboid/ui";
 import NetExplorer from "@/components/cuboid/NetExplorer";
+import MeasureLab from "@/components/solid/MeasureLab";
 
-type Tab = "parts" | "props" | "sketch" | "net" | "draw" | "quiz";
+type Tab = "parts" | "props" | "sketch" | "net" | "draw" | "quiz" | "measure";
 const TABS: { id: Tab; no: string; label: string }[] = [
   { id: "parts", no: "①", label: "직육면체와 정육면체" },
   { id: "props", no: "②", label: "평행한 면·수직인 면" },
@@ -53,6 +54,7 @@ const TABS: { id: Tab; no: string; label: string }[] = [
   { id: "net", no: "④", label: "전개도" },
   { id: "draw", no: "⑤", label: "전개도 그리기" },
   { id: "quiz", no: "⑥", label: "확인 문제" },
+  { id: "measure", no: "⑦", label: "부피·겉넓이 (6학년)" },
 ];
 // 색: 고른 것·평행 = 파랑, 수직 = 초록, 같은 길이 모서리 = 빨강
 const C_SEL = "#2563eb";
@@ -304,11 +306,12 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
     }
     if (tab === "net") return <NetExplorer wide={wide} />;
     if (tab === "draw") return <DrawStage wide={wide} />;
+    if (tab === "measure") return <MeasureLab wide={wide} kind="box" n={4} init={{ a: dims.a, b: dims.b, c: dims.c }} />;
     return <QuizStage />;
   })();
 
   // 전개도·그리기·문제 탭은 자기 패널을 함께 그려요 (NetStage 등)
-  const selfPanel = tab === "net" || tab === "draw" || tab === "quiz";
+  const selfPanel = tab === "net" || tab === "draw" || tab === "quiz" || tab === "measure";
 
   const panel = (() => {
     if (tab === "parts") {

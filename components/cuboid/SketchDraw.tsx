@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { STD_VIEW } from "@/lib/cuboid";
 import { Pt, Seg, SketchCheck, SketchProblem, checkSketch, makeSketchProblem, mergeSegs, orient, pickSeg, sameSeg } from "@/lib/drawcheck";
 import { CuboidView } from "@/components/cuboid/views";
-import { Chip, Card, Toggle, Split, Pane } from "@/components/cuboid/ui";
+import { Chip, Card, Toggle, Split, Pane, AXIS_COLOR } from "@/components/cuboid/ui";
 import { DrawBoard, DrawTools, DrawTool } from "@/components/cuboid/DrawBoard";
 
 const COLS = 12;
@@ -102,11 +102,8 @@ export default function SketchDraw({ wide, head }: { wide: boolean; head: React.
       </>
     ) : level === 3 && prob?.want ? (
       <>
-        아래 상자의 겨냥도를 그려요. 앞면은{" "}
-        <b>
-          가로 {prob.want.w}칸 · 높이 {prob.want.h}칸
-        </b>
-        (한 칸 = 1cm)으로, 안쪽으로 들어가는 모서리는 비스듬히 그려요.
+        아래 상자의 겨냥도를 그려요. 앞면은 <b style={{ color: AXIS_COLOR[0] }}>가로 {prob.want.w}칸</b> · <b style={{ color: AXIS_COLOR[1] }}>높이 {prob.want.h}칸</b>
+        (한 칸 = 1cm)으로, 안쪽으로 들어가는 <b style={{ color: AXIS_COLOR[2] }}>세로</b> 모서리는 비스듬히 그려요.
       </>
     ) : (
       <>크기와 모양을 마음대로 정해서 직육면체의 겨냥도를 그려요. 정육면체도 좋아요!</>
@@ -117,6 +114,11 @@ export default function SketchDraw({ wide, head }: { wide: boolean; head: React.
       wide={wide}
       a={
         <Pane title="✏️ 점종이 (점 사이 한 칸 = 1cm)">
+          {level === 3 && prob?.want && (
+            <div className="pointer-events-none absolute right-3 top-2 z-10 whitespace-nowrap rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-extrabold">
+              <span style={{ color: AXIS_COLOR[0] }}>가로 {prob.want.w}칸</span> <span className="text-slate-300">·</span> <span style={{ color: AXIS_COLOR[1] }}>높이 {prob.want.h}칸</span>
+            </div>
+          )}
           <DrawBoard
             cols={COLS}
             rows={ROWS}
@@ -204,6 +206,32 @@ export default function SketchDraw({ wide, head }: { wide: boolean; head: React.
               다 그리면 그림 아래의 <b className="text-emerald-700">✓ 확인</b>을 눌러요.
             </div>
           </Card>
+          {prob && (
+            <div className="mb-2.5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+              <div className="px-3 pt-2 text-[12px] font-extrabold text-slate-600">
+                📦 이 상자를 그려요 <span className="font-semibold text-slate-400">· 끌어서 돌려 봐요</span>
+              </div>
+              <div className={`relative ${level === 3 ? "h-[230px]" : "h-[170px]"}`}>
+                <CuboidView dims={prob.dims} yaw={view.yaw} pitch={view.pitch} onView={(yaw, pitch) => setView({ yaw, pitch })} look="solid" dimNames={level === 3} fit="tight" />
+              </div>
+              {level === 3 && prob.want && (
+                <div className="grid grid-cols-3 gap-1 px-2 pb-2 text-center text-[12px] font-extrabold leading-tight">
+                  {(
+                    [
+                      [AXIS_COLOR[0], `가로 ${prob.dims.a}cm`, `옆으로 ${prob.want.w}칸`],
+                      [AXIS_COLOR[1], `높이 ${prob.dims.c}cm`, `위로 ${prob.want.h}칸`],
+                      [AXIS_COLOR[2], `세로 ${prob.dims.b}cm`, "비스듬히 안쪽으로"],
+                    ] as const
+                  ).map(([color, name, how]) => (
+                    <div key={name} className="rounded-lg bg-white px-1 py-1.5 ring-1 ring-slate-200">
+                      <div style={{ color }}>{name}</div>
+                      <div className="mt-0.5 text-[11px] font-semibold text-slate-500">{how}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] font-bold text-slate-500">
             <span className="whitespace-nowrap">
               ✏️ 모서리 {merged.length} / 12{" "}
@@ -220,14 +248,6 @@ export default function SketchDraw({ wide, head }: { wide: boolean; head: React.
               )}
             </span>
           </div>
-          {prob && (
-            <div className="mb-2.5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-              <div className="px-3 pt-2 text-[12px] font-extrabold text-slate-600">📦 이 상자를 그려요 {level === 3 && <span className="font-semibold text-slate-400">· 끌어서 돌려 봐요</span>}</div>
-              <div className={`relative ${level === 3 ? "h-[160px]" : "h-[120px]"}`}>
-                <CuboidView dims={prob.dims} yaw={view.yaw} pitch={view.pitch} onView={(yaw, pitch) => setView({ yaw, pitch })} look="solid" dimLabels={level === 3} zoom={level === 3 ? 0.72 : 1} />
-              </div>
-            </div>
-          )}
           {prob && !solved && (
             <div className="mb-2">
               <Toggle on={guide} set={setGuide}>

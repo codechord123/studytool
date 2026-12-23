@@ -9,6 +9,8 @@ import {
   CEDGES,
   VNAMES,
   DIM_LABEL_EDGES,
+  AXIS_WORD,
+  Axis,
   axisLen,
   cuboidVerts,
   faceNormal,
@@ -22,6 +24,7 @@ import {
   Cell,
 } from "@/lib/cuboid";
 import { PolyNet, foldPolyFace, foldPoint as polyFoldPoint } from "@/lib/polynet";
+import { AXIS_COLOR } from "@/components/cuboid/ui";
 
 // ---------- 공용 ----------
 export function shade(hex: string, f: number) {
@@ -190,20 +193,90 @@ export type EdgeStyle = { color: string; width?: number; dash?: number[] } | nul
 const AXIS_SHADE = [0.86, 1.06, 0.96]; // 옆·위·앞 밝기(돌려도 일정한 만화풍 음영)
 export const BASE_FACE = "#f6deb0"; // 상자(골판지) 느낌
 
-function projectCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, zoom = 1) {
+type Fit = { s: number; cx: number; cy: number };
+function projectCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, zoom = 1, fit?: Fit | null) {
   const V = cuboidVerts(d);
   const diag = Math.hypot(d.a, d.b, d.c);
-  const s = (Math.min(w, h) / (diag * 1.32)) * zoom;
-  const cx = w / 2;
-  const cy = h / 2;
+  const s = fit ? fit.s : (Math.min(w, h) / (diag * 1.32)) * zoom;
+  const cx = fit ? fit.cx : w / 2;
+  const cy = fit ? fit.cy : h / 2;
   const proj = (p: V3) => {
     const r = rotate(p, yaw, pitch);
     return { x: cx + r.x * s, y: cy - r.y * s, z: r.z };
   };
   return { V, P: V.map(proj), proj, s, cx, cy };
 }
-export function pickCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, x: number, y: number, kinds: CPick["kind"][], zoom = 1): CPick | null {
-  const { P } = projectCuboid(d, yaw, pitch, w, h, zoom);
+// 길이 이름표(가로 6cm · 세로 3cm · 높이 3cm)를 붙일 모서리와 놓을 자리
+//  축마다 윤곽선에 있는 모서리(붙은 두 면 가운데 하나만 보이는 모서리)를 골라 그림 바깥쪽에 붙여요.
+//  가로·세로는 아래쪽, 높이는 왼쪽 모서리 — 어느 쪽으로 돌려도 이름표가 그림을 가리지 않아요.
+type DimTag = { ei: number; axis: Axis; text: string; mx: number; my: number; nx: number; ny: number; off: number; hw: number; hh: number };
+const DIM_TAG_SIZE = 13;
+function dimTags(ctx: CanvasRenderingContext2D, d: Dims, yaw: number, pitch: number): DimTag[] {
+  const R = cuboidVerts(d).map((p) => rotate(p, yaw, pitch));
+  const vis = visibility(yaw, pitch);
+  ctx.font = `bold ${DIM_TAG_SIZE}px sans-serif`;
+  return ([0, 2, 1] as Axis[]).map((axis) => {
+    const all = CEDGES.map((_, i) => i).filter((i) => CEDGES[i].axis === axis);
+    const rim = all.filter((i) => CEDGES[i].faces.filter((fi) => vis.face[fi]).length === 1);
+    const pool = rim.length ? rim : all.filter((i) => vis.edge[i]);
+    const mid = (i: number) => ({ x: (R[CEDGES[i].i].x + R[CEDGES[i].j].x) / 2, y: -(R[CEDGES[i].i].y + R[CEDGES[i].j].y) / 2 });
+    const key = (i: number) => (axis === 1 ? mid(i).x : -mid(i).y); // 높이는 왼쪽, 가로·세로는 아래쪽
+    const ei = (pool.length ? pool : all).slice().sort((p, q) => key(p) - key(q))[0];
+    const e = CEDGES[ei];
+    const m = mid(ei);
+    let nx = R[e.j].y - R[e.i].y; // 화면 좌표(y 아래)에서 모서리에 수직인 방향
+    let ny = R[e.j].x - R[e.i].x;
+    const L = Math.hypot(nx, ny) || 1;
+    nx /= L;
+    ny /= L;
+    if (m.x * nx + m.y * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const text = `${AXIS_WORD[axis]} ${axisLen(d, axis)}cm`;
+    const hw = ctx.measureText(text).width / 2 + 7;
+    const hh = DIM_TAG_SIZE * 0.85;
+    return { ei, axis, text, mx: m.x, my: m.y, nx, ny, off: 7 + Math.abs(nx) * hw + Math.abs(ny) * hh, hw, hh };
+  });
+}
+// 그림(과 이름표)이 칸에 꽉 차게: 지금 보는 방향에서 차지하는 크기에 맞춰요
+function tightFit(d: Dims, yaw: number, pitch: number, w: number, h: number, zoom: number, tags: DimTag[]): Fit {
+  const R = cuboidVerts(d).map((p) => rotate(p, yaw, pitch));
+  const box = (sc: number) => {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    const add = (x: number, y: number) => {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    };
+    for (const r of R) add(r.x * sc, -r.y * sc);
+    for (const t of tags) {
+      const cx = t.mx * sc + t.nx * t.off;
+      const cy = t.my * sc + t.ny * t.off;
+      add(cx - t.hw, cy - t.hh);
+      add(cx + t.hw, cy + t.hh);
+    }
+    return { x0, x1, y0, y1 };
+  };
+  const pad = 10;
+  let lo = 1;
+  let hi = 600;
+  for (let k = 0; k < 24; k++) {
+    const m = (lo + hi) / 2;
+    const b = box(m);
+    if (b.x1 - b.x0 <= w - pad * 2 && b.y1 - b.y0 <= h - pad * 2) lo = m;
+    else hi = m;
+  }
+  const sc = lo * zoom;
+  const b = box(sc);
+  return { s: sc, cx: w / 2 - (b.x0 + b.x1) / 2, cy: h / 2 - (b.y0 + b.y1) / 2 };
+}
+export function pickCuboid(d: Dims, yaw: number, pitch: number, w: number, h: number, x: number, y: number, kinds: CPick["kind"][], zoom = 1, fit?: Fit | null): CPick | null {
+  const { P } = projectCuboid(d, yaw, pitch, w, h, zoom, fit);
   const vis = visibility(yaw, pitch);
   if (kinds.includes("vert")) {
     let best = -1;
@@ -246,6 +319,8 @@ export type CuboidViewProps = {
   look: "solid" | "sketch" | "wire"; // 색칠 모형 · 겨냥도 · 겨냥도 완성하기(모서리만)
   names?: boolean;
   dimLabels?: boolean;
+  dimNames?: boolean; // 「가로 6cm · 세로 3cm · 높이 3cm」 — 이름과 색으로 구분해서
+  fit?: "tight"; // 칸에 꽉 차게 (작은 보기 그림용)
   showHidden?: boolean;
   dots?: boolean;
   faceFill?: (string | null)[];
@@ -263,9 +338,12 @@ export type CuboidViewProps = {
 };
 export function CuboidView(props: CuboidViewProps) {
   const { dims, yaw, pitch, look } = props;
+  const fitRef = useRef<Fit | null>(null);
   const { ref, size } = useCanvas(
     (ctx, w, h) => {
-      const { V, P, proj, s } = projectCuboid(dims, yaw, pitch, w, h, props.zoom);
+      const tags = props.dimNames ? dimTags(ctx, dims, yaw, pitch) : [];
+      fitRef.current = props.fit === "tight" ? tightFit(dims, yaw, pitch, w, h, props.zoom ?? 1, tags) : null;
+      const { V, P, proj, s } = projectCuboid(dims, yaw, pitch, w, h, props.zoom, fitRef.current);
       const vis = visibility(yaw, pitch);
       const C = proj(v(0, 0, 0));
       const polyPath = (pts: { x: number; y: number }[]) => {
@@ -404,8 +482,26 @@ export function CuboidView(props: CuboidViewProps) {
           ctx.textBaseline = "alphabetic";
         });
       }
+      // 길이를 이름·색과 함께: 모서리를 굵게 칠하고 바깥쪽에 「높이 3cm」
+      for (const t of tags) {
+        const e = CEDGES[t.ei];
+        ctx.setLineDash([]);
+        ctx.lineCap = "round";
+        ctx.strokeStyle = AXIS_COLOR[t.axis];
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(P[e.i].x, P[e.i].y);
+        ctx.lineTo(P[e.j].x, P[e.j].y);
+        ctx.stroke();
+      }
+      for (const t of tags) {
+        const e = CEDGES[t.ei];
+        const x = (P[e.i].x + P[e.j].x) / 2 + t.nx * t.off;
+        const y = (P[e.i].y + P[e.j].y) / 2 + t.ny * t.off;
+        pill(ctx, Math.max(t.hw + 2, Math.min(w - t.hw - 2, x)), Math.max(t.hh + 2, Math.min(h - t.hh - 2, y)), t.text, AXIS_COLOR[t.axis], "#ffffff", DIM_TAG_SIZE);
+      }
       // 길이 (가로 ㅁㅂ · 세로 ㅂㅅ · 높이 ㄴㅂ)
-      if (props.dimLabels) {
+      if (props.dimLabels && !props.dimNames) {
         DIM_LABEL_EDGES.forEach((ei) => {
           const e = CEDGES[ei];
           const a = P[e.i];
@@ -449,11 +545,11 @@ export function CuboidView(props: CuboidViewProps) {
       }
       void s;
     },
-    [dims, yaw, pitch, look, props.names, props.dimLabels, props.showHidden, props.dots, props.faceFill, props.translucent, props.edgeStyle, props.vertColor, props.badges, props.extend, props.rightAngles, props.faceTags, props.zoom]
+    [dims, yaw, pitch, look, props.names, props.dimLabels, props.dimNames, props.fit, props.showHidden, props.dots, props.faceFill, props.translucent, props.edgeStyle, props.vertColor, props.badges, props.extend, props.rightAngles, props.faceTags, props.zoom]
   );
   const handlers = useDragTap({
     onDrag: props.onView ? (dx, dy) => props.onView!(yaw + dx * 0.01, Math.max(-1.45, Math.min(1.45, pitch + dy * 0.01))) : undefined,
-    onTap: (x, y) => props.onPick?.(pickCuboid(dims, yaw, pitch, size.w, size.h, x, y, props.pickKinds ?? [], props.zoom)),
+    onTap: (x, y) => props.onPick?.(pickCuboid(dims, yaw, pitch, size.w, size.h, x, y, props.pickKinds ?? [], props.zoom, fitRef.current)),
     onZoom: props.onZoom ? (f) => props.onZoom!(clampZoom((props.zoom ?? 1) * f)) : undefined,
   });
   return <canvas ref={ref} {...handlers} className="absolute inset-0 h-full w-full" style={{ touchAction: "none", cursor: props.onView ? "grab" : props.onPick ? "pointer" : "default" }} />;

@@ -42,7 +42,7 @@ import {
   ZoomBar,
   clampZoom,
 } from "@/components/cuboid/views";
-import { useWide, useFold, Chip, Toggle, Goal, Card, DimSliders, ViewReset, Split, Pane, FoldControls } from "@/components/cuboid/ui";
+import { useWide, useFold, Chip, Toggle, Goal, Card, DimSliders, ViewReset, Split, Pane, FoldControls, AXIS_COLOR } from "@/components/cuboid/ui";
 import NetExplorer from "@/components/cuboid/NetExplorer";
 import MeasureLab from "@/components/solid/MeasureLab";
 import SketchDraw from "@/components/cuboid/SketchDraw";
@@ -64,7 +64,6 @@ const C_SEL = "#2563eb";
 const C_PAR = "#60a5fa";
 const C_PERP = "#34d399";
 const C_EDGE = "#e11d48";
-const AXIS_COLOR = ["#e11d48", "#2563eb", "#059669"]; // 가로·높이·세로
 const PAIR_COLOR = ["#f472b6", "#60a5fa", "#34d399"]; // 축별 평행한 면 쌍 (왼오·위아래·앞뒤)
 const pickKey = (p: CPick) => `${p.kind}${p.i}`;
 
@@ -922,6 +921,9 @@ function DrawStage({ wide }: { wide: boolean }) {
         wide={wide}
         a={
           <Pane title="✏️ 모눈종이 (한 칸 = 1cm)">
+            <div className="pointer-events-none absolute right-3 top-2 z-10 whitespace-nowrap rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-extrabold">
+              <span style={{ color: AXIS_COLOR[0] }}>가로 {target.a}</span> <span className="text-slate-300">·</span> <span style={{ color: AXIS_COLOR[2] }}>세로 {target.b}</span> <span className="text-slate-300">·</span> <span style={{ color: AXIS_COLOR[1] }}>높이 {target.c}</span>
+            </div>
             <DrawBoard
               cols={COLS}
               rows={ROWS}
@@ -994,8 +996,8 @@ function DrawStage({ wide }: { wide: boolean }) {
               <div className="px-3 pt-2 text-[12px] font-extrabold text-slate-600">
                 📦 이 상자의 전개도를 그려요 <span className="font-semibold text-slate-400">· 면 {needFaces}</span>
               </div>
-              <div className="relative h-[150px]">
-                <CuboidView dims={target} yaw={STD_VIEW.yaw} pitch={STD_VIEW.pitch} look="sketch" dimLabels zoom={0.7} />
+              <div className="relative h-[210px]">
+                <CuboidView dims={target} yaw={STD_VIEW.yaw} pitch={STD_VIEW.pitch} look="sketch" dimNames fit="tight" />
               </div>
               <div className="px-3 pb-2 text-[12px] text-slate-500">
                 다 그리면 그림 아래의 <b className="text-emerald-700">✓ 확인</b>을 눌러요 — 접어서 보여 줘요.

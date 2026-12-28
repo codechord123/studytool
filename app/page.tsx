@@ -1,9 +1,10 @@
 import PolygonCanvas from "@/components/PolygonCanvas";
+import { PresentRoot } from "@/components/Present";
 
 export default function Home() {
   return (
-    <main className="h-[100dvh] w-full overflow-hidden">
+    <PresentRoot>
       <PolygonCanvas />
-    </main>
+    </PresentRoot>
   );
 }

@@ -16,8 +16,9 @@ import {
   v,
   add,
 } from "@/lib/solid3d";
-import CubeNetQuiz from "@/components/CubeNetQuiz";
-import SolidQuiz from "@/components/SolidQuiz";
+import { toLocal, usePresentScale } from "@/lib/present";
+import { PresentButton } from "@/components/Present";
+import QuestLab from "@/components/QuestLab";
 import CuboidLab from "@/components/CuboidLab";
 import NetExplorer from "@/components/cuboid/NetExplorer";
 import PolyNetExplorer from "@/components/solid/PolyNetExplorer";
@@ -71,9 +72,8 @@ export default function SolidCanvas() {
   const [showNames, setShowNames] = useState(true);
   // 쌓기나무 높이맵 (a×b 칸, 각 칸의 쌓은 높이 0..6)
   const [heights, setHeights] = useState<number[][]>(() => Array.from({ length: 4 }, () => Array(3).fill(1)));
-  const [netQuiz, setNetQuiz] = useState(false);
+  const [quest, setQuest] = useState<{ course?: "g5" | "g6"; stageId?: string } | null>(null); // 🎯 문제 풀기
   const [cutY, setCutY] = useState(0); // 단면 자르기 높이(-1..1 비율)
-  const [solidQuiz, setSolidQuiz] = useState(false);
   const [lab, setLab] = useState(false); // 📦 5-2 직육면체 학습실
   // /3d?lab=cuboid 로 바로 열기 (평면 화면의 학습 예시에서 연결)
   useEffect(() => {
@@ -95,12 +95,13 @@ export default function SolidCanvas() {
   const rootRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   // 위쪽 버튼 줄은 화면 폭에 따라 여러 줄로 접혀요 → 그 아래에 입체 종류 줄을 놓아요 (겹쳐서 버튼이 가려지지 않게)
+  const zoomed = usePresentScale(); // 🖥️ 수업 화면 배율
   const barRef = useRef<HTMLDivElement>(null);
   const [tabsTop, setTabsTop] = useState(64);
   useEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
-    const on = () => setTabsTop(Math.round(bar.getBoundingClientRect().height) - 4);
+    const on = () => setTabsTop(bar.offsetHeight - 4);
     on();
     const ro = new ResizeObserver(on);
     ro.observe(bar);
@@ -111,13 +112,13 @@ export default function SolidCanvas() {
     const root = rootRef.current;
     const tabs = tabsRef.current;
     if (!root || !tabs || !boxNet) return;
-    const on = () => setNetTop(Math.round(tabs.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8));
+    const on = () => setNetTop(Math.round((tabs.getBoundingClientRect().bottom - root.getBoundingClientRect().top) / zoomed + 8));
     on();
     const ro = new ResizeObserver(on);
     ro.observe(root);
     ro.observe(tabs);
     return () => ro.disconnect();
-  }, [boxNet, tabsTop]);
+  }, [boxNet, tabsTop, zoomed]);
 
   // 현재 입체 사양 (각기둥·각뿔은 a=밑면 크기, c=높이)
   const spec: SolidSpec = isBox
@@ -270,17 +271,17 @@ export default function SolidCanvas() {
     const d = dragRef.current;
     dragRef.current = null;
     if (d && !d.moved && mode === "stack" && isBox) {
-      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      stackTap(e.clientX - r.left, e.clientY - r.top);
+      const p = toLocal(e, e.currentTarget as HTMLElement);
+      stackTap(p.x, p.y);
     }
   }
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !size.w || !size.h) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = size.w * dpr;
-    canvas.height = size.h * dpr;
+    const dpr = Math.min((window.devicePixelRatio || 1) * zoomed, 3);
+    canvas.width = Math.round(size.w * dpr);
+    canvas.height = Math.round(size.h * dpr);
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
@@ -469,7 +470,7 @@ export default function SolidCanvas() {
       }
     }
     stackHitRef.current = stackHits;
-  }, [size, mode, solidId, a, b, c, yaw, pitch, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly, zoom]);
+  }, [size, mode, solidId, a, b, c, yaw, pitch, showFaces, showEdges, showVerts, showNames, color, isBox, solid.kind, solid.n, data, heights, cutY, cutWorldY, sectionPoly, zoom, zoomed]);
 
   const seg = (active: boolean) =>
     `rounded-lg px-3 py-1.5 text-sm font-bold transition ${active ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"}`;
@@ -499,8 +500,8 @@ export default function SolidCanvas() {
               wide={wide}
               initialDims={{ a, b, c }}
               extra={
-                <button onClick={() => setNetQuiz(true)} className="mb-2 w-full rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">
-                  🧩 정육면체 전개도 맞추기 퀴즈 (11가지)
+                <button onClick={() => setQuest({ stageId: "c4" })} className="mb-2 w-full rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">
+                  🎯 전개도 문제 풀기 (5문제)
                 </button>
               }
             />
@@ -516,6 +517,7 @@ export default function SolidCanvas() {
           <a href="/" className="whitespace-nowrap text-sm font-bold text-slate-400 hover:text-slate-700" title="평면 도형 학습으로">← 평면</a>
           <span className="mx-1 h-5 w-px bg-slate-200" />
           <span className="whitespace-nowrap text-base font-extrabold text-slate-800">🧊 <span className="hidden xl:inline">임선생의 도형학습 · </span>입체</span>
+          <PresentButton className="ml-1" />
         </div>
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur">
           <button onClick={() => setMode("view")} className={seg(mode === "view")} title="입체보기">📦<span className="hidden sm:inline"> 입체보기</span></button>
@@ -533,7 +535,7 @@ export default function SolidCanvas() {
           >
             📦<span className="hidden sm:inline"> 직육면체 단원</span>
           </button>
-          <button onClick={() => setSolidQuiz(true)} className="rounded-lg bg-rose-500 px-3 py-1.5 text-sm font-bold text-white hover:bg-rose-600" title="퀴즈">❓<span className="hidden sm:inline"> 퀴즈</span></button>
+          <button onClick={() => setQuest({ course: isBox ? "g5" : "g6" })} className="rounded-lg bg-rose-500 px-3 py-1.5 text-sm font-bold text-white hover:bg-rose-600" title="문제 풀기 — 스테이지마다 5문제">🎯<span className="hidden sm:inline"> 문제 풀기</span></button>
         </div>
       </div>
 
@@ -691,8 +693,7 @@ export default function SolidCanvas() {
         </>
       )}
 
-      {netQuiz && <CubeNetQuiz onClose={() => setNetQuiz(false)} />}
-      {solidQuiz && <SolidQuiz onClose={() => setSolidQuiz(false)} />}
+      {quest && <QuestLab course={quest.course} stageId={quest.stageId} onClose={() => setQuest(null)} />}
       {lab && (
         <CuboidLab
           onExit={() => {

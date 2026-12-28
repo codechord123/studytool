@@ -3,6 +3,7 @@
 // 직육면체 학습실 공용 UI 조각 (버튼·카드·두 칸 배치·접기 조절)
 import { useEffect, useRef, useState } from "react";
 import { Dims } from "@/lib/cuboid";
+import { usePresentScale } from "@/lib/present";
 
 export const AXIS_COLOR = ["#e11d48", "#2563eb", "#059669"]; // 가로·높이·세로
 export const GROUP_COLORS = ["#e11d48", "#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
@@ -12,12 +13,13 @@ export const N_FACE_PERP = "#86efac";
 
 export function useWide() {
   const [wide, setWide] = useState(true);
+  const zoomed = usePresentScale(); // 수업 화면으로 키우면 그만큼 좁은 화면처럼 배치해요
   useEffect(() => {
-    const on = () => setWide(window.innerWidth >= 900 && window.innerWidth > window.innerHeight * 1.05);
+    const on = () => setWide(window.innerWidth / zoomed >= 900 && window.innerWidth > window.innerHeight * 1.05);
     on();
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
-  }, []);
+  }, [zoomed]);
   return wide;
 }
 // t를 0↔1로 부드럽게 움직이는 접기 애니메이션

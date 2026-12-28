@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { presentScale, toLocal, usePresentScale, viewH, viewW } from "@/lib/present";
+import { PresentButton } from "@/components/Present";
 import type { ReactNode } from "react";
 import {
   Point,
@@ -2134,12 +2136,11 @@ type XY = { x: number; y: number };
 // 오버레이(도구 패널)를 손잡이로 끌어 자유롭게 옮기는 훅
 function useDraggable(onMove: (p: XY) => void) {
   const ref = useRef<HTMLDivElement>(null);
-  const grab = useRef<{ ox: number; oy: number } | null>(null);
+  const grab = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    grab.current = { ox: e.clientX - r.left, oy: e.clientY - r.top };
+    grab.current = toLocal(e, el);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent) => {
@@ -2148,8 +2149,9 @@ function useDraggable(onMove: (p: XY) => void) {
     const el = ref.current;
     const w = el?.offsetWidth ?? 100;
     const h = el?.offsetHeight ?? 100;
-    const x = Math.max(2, Math.min(window.innerWidth - w - 2, e.clientX - g.ox));
-    const y = Math.max(2, Math.min(window.innerHeight - h - 2, e.clientY - g.oy));
+    const z = presentScale();
+    const x = Math.max(2, Math.min(viewW() - w - 2, e.clientX / z - g.x));
+    const y = Math.max(2, Math.min(viewH() - h - 2, e.clientY / z - g.y));
     onMove({ x, y });
   };
   const onPointerUp = () => {
@@ -2173,6 +2175,7 @@ function Grip({ handle, onReset, className }: { handle: object; onReset?: () => 
 }
 
 export default function PolygonCanvas() {
+  const zoomed = usePresentScale(); // 🖥️ 수업 화면 배율
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [shapes, setShapes] = useState<Shape[]>([]);
@@ -2407,8 +2410,8 @@ export default function PolygonCanvas() {
   // 화면 크기가 바뀌면(회전·키보드 등) 화면 밖에 남은 패널을 안으로 끌어옴
   useEffect(() => {
     const clampAll = () => {
-      const W = window.innerWidth;
-      const H = window.innerHeight;
+      const W = viewW();
+      const H = viewH();
       const fix = (p: XY | null): XY | null => {
         if (!p) return p;
         const x = Math.max(2, Math.min(W - 64, p.x));
@@ -2846,16 +2849,15 @@ export default function PolygonCanvas() {
 
   // ----- 포인터 입력 -----
   function localXY(e: React.PointerEvent) {
-    const rect = canvasRef.current!.getBoundingClientRect();
-    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+    const p = toLocal(e, canvasRef.current!);
+    return { sx: p.x, sy: p.y };
   }
 
   function doPinch() {
     const pts = [...pointersRef.current.values()];
     if (pts.length < 2) return;
-    const rect = canvasRef.current!.getBoundingClientRect();
-    const a = { x: pts[0].x - rect.left, y: pts[0].y - rect.top };
-    const b = { x: pts[1].x - rect.left, y: pts[1].y - rect.top };
+    const a = toLocal({ clientX: pts[0].x, clientY: pts[0].y }, canvasRef.current!);
+    const b = toLocal({ clientX: pts[1].x, clientY: pts[1].y }, canvasRef.current!);
     const dist = Math.hypot(a.x - b.x, a.y - b.y);
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     if (!pinchRef.current) {
@@ -3738,9 +3740,9 @@ export default function PolygonCanvas() {
     if (!c) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = c.getBoundingClientRect();
+      const p = toLocal(e, c);
       const factor = Math.exp(-e.deltaY * 0.0015);
-      zoomAt(e.clientX - rect.left, e.clientY - rect.top, factor);
+      zoomAt(p.x, p.y, factor);
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
@@ -4158,9 +4160,9 @@ export default function PolygonCanvas() {
   // 더블클릭 → 글상자 편집
   function handleDoubleClick(e: React.MouseEvent) {
     if (symDemo || sheet) return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const w = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    if (!canvasRef.current) return;
+    const lp = toLocal(e, canvasRef.current);
+    const w = toWorld(lp.x, lp.y);
     const ht = textAt(w);
     if (ht) {
       setActiveTextId(ht);
@@ -4172,9 +4174,9 @@ export default function PolygonCanvas() {
   function handleContextMenu(e: React.MouseEvent) {
     const sel = selectedLiveRef.current;
     if (!sel || tool !== "select") return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const w = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    if (!canvasRef.current) return;
+    const lp = toLocal(e, canvasRef.current);
+    const w = toWorld(lp.x, lp.y);
     const k = 1 / camRef.current.scale;
     const vi = sel.points.findIndex((v) => Math.hypot(v.x - w.x, v.y - w.y) < 14 * k);
     if (vi !== -1) {
@@ -4653,8 +4655,9 @@ export default function PolygonCanvas() {
         const wr = wrapRef.current?.getBoundingClientRect();
         const top = document.querySelector("[data-sheet-top]")?.getBoundingClientRect();
         const bot = document.querySelector("[data-sheet-bottom]")?.getBoundingClientRect();
-        const topInset = wr && top ? top.bottom - wr.top + 6 : headerH + 220;
-        const bottomInset = wr && bot ? wr.bottom - bot.top + 6 : 16;
+        const z = presentScale();
+        const topInset = wr && top ? (top.bottom - wr.top) / z + 6 : headerH + 220;
+        const bottomInset = wr && bot ? (wr.bottom - bot.top) / z + 6 : 16;
         fitView([{ id: "sheet", color: "#000", points: pts }], { topInset, bottomInset, pad: 10 });
       })
     );
@@ -5177,7 +5180,7 @@ export default function PolygonCanvas() {
     const c = canvasRef.current;
     if (!c) return;
     try {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = sizeRef.current.w ? c.width / sizeRef.current.w : Math.min(window.devicePixelRatio || 1, 2);
       const H = Math.round(92 * dpr); // 머리글 높이
       const off = document.createElement("canvas");
       off.width = c.width;
@@ -5304,7 +5307,7 @@ export default function PolygonCanvas() {
     if (!c) return;
     const { w: cw, h: ch } = sizeRef.current;
     if (!cw || !ch) return;
-    const dpr = (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1;
+    const dpr = ((typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1) * zoomed;
     const needW = Math.round(cw * dpr);
     const needH = Math.round(ch * dpr);
     if (c.width !== needW) c.width = needW;
@@ -5797,7 +5800,7 @@ export default function PolygonCanvas() {
         if (sy >= 14 && sy <= ch - 4) ctx.fillText(`${Math.round(y / GRID)}`, 4, sy + 4);
       }
     }
-  }, [shapes, draft, hoverPt, selectedIds, inspectId, mergeFirstId, tool, cam, size, measurements, guides, texts, editingTextId, activeTextId, boardMode, activeAux, showAreaBadge, gridCountMode, showGrid, showAngles, showEdgeLen, showSymmetry, symMode, symAxisX, symCenter, labelScale, piMode, lessonReference, quiz, lesson, corrActive, corr, corrList, corrTab, corrIdx, symGame, symDemo, sheet, sheetKey]);
+  }, [shapes, draft, hoverPt, selectedIds, inspectId, mergeFirstId, tool, cam, size, measurements, guides, texts, editingTextId, activeTextId, boardMode, activeAux, showAreaBadge, gridCountMode, showGrid, showAngles, showEdgeLen, showSymmetry, symMode, symAxisX, symCenter, labelScale, piMode, lessonReference, quiz, lesson, corrActive, corr, corrList, corrTab, corrIdx, symGame, symDemo, sheet, sheetKey, zoomed]);
 
   // 선대칭도형의 대칭축을 도형 폭보다 조금 더 길게 점선으로 그림
   // 🔎 대칭 찾기 게임: 고른 도형 ✓, 그은 선, 찍은 점, 정답 공개
@@ -7593,6 +7596,7 @@ export default function PolygonCanvas() {
             >
               🧊 <span className="hidden sm:inline">입체도형</span>
             </a>
+            <PresentButton />
           </div>
 
           <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-end gap-2">
@@ -9242,12 +9246,11 @@ function InfoCard({
 }) {
   const kind = useMemo(() => (selected ? detectShapeKind(selected.points) : null), [selected]);
   const cardRef = useRef<HTMLDivElement>(null);
-  const grabRef = useRef<{ ox: number; oy: number } | null>(null);
+  const grabRef = useRef<{ x: number; y: number } | null>(null);
   function onDownDrag(e: React.PointerEvent) {
     const el = cardRef.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    grabRef.current = { ox: e.clientX - r.left, oy: e.clientY - r.top };
+    grabRef.current = toLocal(e, el);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   }
   function onMoveDrag(e: React.PointerEvent) {
@@ -9256,8 +9259,9 @@ function InfoCard({
     const el = cardRef.current;
     const w = el?.offsetWidth ?? 300;
     const h = el?.offsetHeight ?? 120;
-    const x = Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - g.ox));
-    const y = Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - g.oy));
+    const z = presentScale();
+    const x = Math.max(4, Math.min(viewW() - w - 4, e.clientX / z - g.x));
+    const y = Math.max(4, Math.min(viewH() - h - 4, e.clientY / z - g.y));
     onMove({ x, y });
   }
   function onUpDrag() {

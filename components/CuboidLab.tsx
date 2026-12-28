@@ -1,7 +1,7 @@
 "use client";
 
 // 📦 직육면체 학습실 — 5학년 2학기 「직육면체」 단원을 차시 순서대로
-//  ① 직육면체와 정육면체 ② 평행한 면·수직인 면 ③ 겨냥도 ④ 전개도 ⑤ 전개도 그리기 ⑥ 확인 문제
+//  ① 직육면체와 정육면체 ② 평행한 면·수직인 면 ③ 겨냥도 ④ 전개도 ⑤ 전개도 그리기 ⑥ 문제 풀기(QuestLab)
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dims,
@@ -24,8 +24,6 @@ import {
   analyzeNet,
   rectsToNet,
   canonicalRects,
-  makeCuboidQuiz,
-  Question,
   Rect,
   josa,
 } from "@/lib/cuboid";
@@ -42,6 +40,9 @@ import {
   ZoomBar,
   clampZoom,
 } from "@/components/cuboid/views";
+import { PresentButton } from "@/components/Present";
+import { presentScale, useViewW } from "@/lib/present";
+import QuestLab from "@/components/QuestLab";
 import { useWide, useFold, Chip, Toggle, Goal, Card, DimSliders, ViewReset, Split, Pane, FoldControls, AXIS_COLOR } from "@/components/cuboid/ui";
 import NetExplorer from "@/components/cuboid/NetExplorer";
 import MeasureLab from "@/components/solid/MeasureLab";
@@ -56,7 +57,7 @@ const TABS: { id: Tab; no: string; label: string }[] = [
   { id: "sketch", no: "③", label: "겨냥도" },
   { id: "net", no: "④", label: "전개도" },
   { id: "draw", no: "⑤", label: "전개도 그리기" },
-  { id: "quiz", no: "⑥", label: "확인 문제" },
+  { id: "quiz", no: "⑥", label: "🎯 문제 풀기" },
   { id: "measure", no: "⑦", label: "부피·겉넓이 (6학년)" },
 ];
 // 색: 고른 것·평행 = 파랑, 수직 = 초록, 같은 길이 모서리 = 빨강
@@ -69,6 +70,10 @@ const pickKey = (p: CPick) => `${p.kind}${p.i}`;
 
 export default function CuboidLab({ onExit }: { onExit: () => void }) {
   const wide = useWide();
+  // 탭 7개가 한 줄에 다 안 들어가는 너비(태블릿·수업 화면으로 키웠을 때)에서는 탭을 아랫줄로 내려 모두 보이게 해요
+  const viewW = useViewW();
+  const tabsBelow = viewW >= 700 && viewW < 1320;
+  const navRef = useRef<HTMLElement>(null);
   const [tab, setTab] = useState<Tab>("parts");
   const [dims, setDims] = useState<Dims>({ a: 4, b: 3, c: 2 });
   const [view, setView] = useState(STD_VIEW);
@@ -100,6 +105,17 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
     setPropSel(null);
     setGame(null);
   };
+  // 좁은 화면에서 탭 줄이 옆으로 밀려 있어도, 고른 탭은 늘 보이게
+  useEffect(() => {
+    const el = navRef.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+    const nav = navRef.current;
+    if (!el || !nav) return;
+    const er = el.getBoundingClientRect();
+    const nr = nav.getBoundingClientRect();
+    const z = presentScale();
+    if (er.left < nr.left) nav.scrollLeft -= (nr.left - er.left) / z + 8;
+    else if (er.right > nr.right) nav.scrollLeft += (er.right - nr.right) / z + 8;
+  }, [tab, tabsBelow]);
 
   // ---------- ① 그림 설정 ----------
   const partsView = (() => {
@@ -334,7 +350,7 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
     if (tab === "net") return <NetExplorer wide={wide} />;
     if (tab === "draw") return <DrawStage wide={wide} />;
     if (tab === "measure") return <MeasureLab wide={wide} kind="box" n={4} init={{ a: dims.a, b: dims.b, c: dims.c }} />;
-    return <QuizStage />;
+    return <QuestLab embedded course="g5" />;
   })();
 
   // 전개도·그리기·문제 탭은 자기 패널을 함께 그려요 (NetStage 등)
@@ -710,24 +726,26 @@ export default function CuboidLab({ onExit }: { onExit: () => void }) {
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-slate-50">
-      <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white/95 px-3 py-2 shadow-sm">
+      <header className={`flex shrink-0 items-center gap-x-2 gap-y-1.5 border-b border-slate-200 bg-white/95 px-3 py-2 shadow-sm ${tabsBelow ? "flex-wrap" : ""}`}>
         <button onClick={onExit} className="shrink-0 rounded-lg px-2 py-1 text-sm font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="입체도형 화면으로">
           ← 입체
         </button>
         <span className="shrink-0 text-base font-extrabold text-slate-800">
           📦 직육면체 <span className="hidden text-xs font-bold text-slate-400 sm:inline">5학년 2학기</span>
         </span>
-        <nav className="ml-1 flex min-w-0 flex-1 gap-1 overflow-x-auto">
+        <nav ref={navRef} className={`flex min-w-0 gap-1 overflow-x-auto ${tabsBelow ? "order-last basis-full justify-between" : "ml-1 flex-1"}`}>
           {TABS.map((t) => (
             <button
               key={t.id}
+              data-tab={t.id}
               onClick={() => switchTab(t.id)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${tab === t.id ? "bg-indigo-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-bold transition ${tabsBelow ? "text-[13px]" : "text-xs"} ${tab === t.id ? "bg-indigo-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}
             >
               {t.no} {t.label}
             </button>
           ))}
         </nav>
+        <PresentButton className={`shrink-0 ${tabsBelow ? "ml-auto" : ""}`} />
       </header>
       {selfPanel ? (
         <div className="relative min-h-0 flex-1">{stage}</div>
@@ -1120,118 +1138,5 @@ function DrawStage({ wide }: { wide: boolean }) {
         </>
       }
     />
-  );
-}
-
-// ---------- ⑥ 확인 문제 ----------
-function QuizFigure({ q }: { q: Question }) {
-  const fig = q.fig;
-  if (!fig) return <div className="grid h-full place-items-center text-6xl">🤔</div>;
-  if (fig.kind === "cuboid") {
-    const faceFill = CFACES.map((_, i) => (i === fig.highlightFace ? "#93c5fd" : null));
-    return <CuboidView dims={fig.dims} yaw={STD_VIEW.yaw} pitch={STD_VIEW.pitch} look="sketch" names={fig.names} dimLabels={fig.dimLabels} faceFill={faceFill} dots={fig.names} />;
-  }
-  const faces = layoutCells(fig.cells, fig.dims);
-  if (!faces) return null;
-  return <NetView2D info={analyzeNet(faces)} ptNames={fig.ptNames} faceNames={fig.faceNames} />;
-}
-function QuizStage() {
-  const [qs, setQs] = useState<Question[]>(() => makeCuboidQuiz());
-  const [i, setI] = useState(0);
-  const [picked, setPicked] = useState<number | null>(null);
-  const [results, setResults] = useState<boolean[]>([]);
-  const done = i >= qs.length;
-  const score = results.filter(Boolean).length;
-  const restart = () => {
-    setQs(makeCuboidQuiz());
-    setI(0);
-    setPicked(null);
-    setResults([]);
-  };
-  if (done) {
-    const stars = score >= 9 ? "🏆" : score >= 7 ? "🌟" : score >= 5 ? "✨" : "🌱";
-    return (
-      <div className="grid h-full place-items-center overflow-y-auto p-4">
-        <div className="w-[min(94vw,520px)] rounded-2xl border-2 border-indigo-200 bg-white p-6 text-center shadow-xl">
-          <div className="text-5xl">{stars}</div>
-          <div className="mt-2 text-lg font-extrabold text-slate-800">확인 문제 끝!</div>
-          <div className="mt-1 text-4xl font-extrabold text-indigo-600">
-            {score} <span className="text-xl text-slate-400">/ {qs.length}</span>
-          </div>
-          <div className="mt-3 flex flex-wrap justify-center gap-1">
-            {qs.map((q, k) => (
-              <span key={k} title={q.tag} className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${results[k] ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
-                {k + 1}. {q.tag}
-              </span>
-            ))}
-          </div>
-          <button onClick={restart} className="mt-4 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white">
-            ↺ 새 문제로 다시
-          </button>
-        </div>
-      </div>
-    );
-  }
-  const q = qs[i];
-  const answered = picked !== null;
-  return (
-    <div className="h-full overflow-y-auto p-3 sm:p-5">
-      <div className="mx-auto flex max-w-[980px] flex-col gap-3 md:flex-row">
-        <div className="relative h-[260px] shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:h-[420px] md:w-[440px]">
-          <QuizFigure q={q} />
-        </div>
-        <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="text-sm font-extrabold text-indigo-700">
-              문제 {i + 1} / {qs.length} <span className="ml-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px]">{q.tag}</span>
-            </span>
-            <span className="text-xs font-bold text-slate-400">맞힌 문제 {score}</span>
-          </div>
-          <div className="mb-1 flex gap-0.5">
-            {qs.map((_, k) => (
-              <span key={k} className={`h-1.5 flex-1 rounded-full ${k < results.length ? (results[k] ? "bg-emerald-500" : "bg-rose-400") : k === i ? "bg-indigo-300" : "bg-slate-200"}`} />
-            ))}
-          </div>
-          <div className="my-3 text-lg font-extrabold leading-snug text-slate-800">{q.prompt}</div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {q.choices.map((c, k) => {
-              const isAns = k === q.answer;
-              const cls = !answered
-                ? "border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50"
-                : isAns
-                ? "border-emerald-500 bg-emerald-50 text-emerald-900"
-                : k === picked
-                ? "border-rose-400 bg-rose-50 text-rose-900"
-                : "border-slate-200 bg-white opacity-60";
-              return (
-                <button
-                  key={k}
-                  disabled={answered}
-                  onClick={() => {
-                    setPicked(k);
-                    setResults([...results, k === q.answer]);
-                  }}
-                  className={`rounded-xl border-2 px-3 py-3 text-left text-base font-extrabold transition ${cls}`}
-                >
-                  <span className="mr-2 text-slate-400">{"①②③④"[k]}</span>
-                  {c}
-                </button>
-              );
-            })}
-          </div>
-          {answered && (
-            <div className={`mt-3 rounded-xl px-3 py-2.5 text-sm font-semibold leading-relaxed ${picked === q.answer ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}>
-              {picked === q.answer ? "🎉 정답! " : `정답은 ${"①②③④"[q.answer]} ${q.choices[q.answer]} — `}
-              {q.explain}
-            </div>
-          )}
-          {answered && (
-            <button onClick={() => (setI(i + 1), setPicked(null))} className="mt-3 w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white">
-              {i + 1 >= qs.length ? "🏁 결과 보기" : "다음 문제 ▶"}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }

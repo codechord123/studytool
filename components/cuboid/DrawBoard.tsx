@@ -3,6 +3,7 @@
 // ✏️ 점종이·모눈종이 — 점에서 점까지 끌어 선(실선·점선)을 긋고, 지우개로 문질러 지워요
 import { useState } from "react";
 import { Pt, Seg } from "@/lib/drawcheck";
+import { toLocal } from "@/lib/present";
 import { useCanvas } from "@/components/cuboid/views";
 
 export type DrawTool = "solid" | "dash" | "erase";
@@ -196,11 +197,11 @@ export function DrawBoard(props: {
   );
   // 화면 좌표 → 칸 좌표
   const at = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
+    const p = toLocal(e, e.currentTarget);
     const { s, ox, oy } = fit(size.w, size.h);
     return {
-      x: (e.clientX - r.left - ox) / s,
-      y: (e.clientY - r.top - oy) / s,
+      x: (p.x - ox) / s,
+      y: (p.y - oy) / s,
     };
   };
   const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, Math.round(v)));

@@ -253,7 +253,7 @@ export function rectsOverlap(p: Rect, q: Rect): boolean {
   return ox > EPS && oy > EPS;
 }
 // 겹침 없고, 한 면의 꼭짓점이 다른 면의 변 '가운데'에 닿지 않는 깔끔한 배치인지
-function cleanLayout(faces: Rect[]): boolean {
+export function cleanLayout(faces: Rect[]): boolean {
   for (let i = 0; i < faces.length; i++)
     for (let j = i + 1; j < faces.length; j++) if (rectsOverlap(faces[i], faces[j])) return false;
   for (let i = 0; i < faces.length; i++)
@@ -510,9 +510,9 @@ export type QFigure =
   | { kind: "net"; cells: Cell[]; dims: Dims; ptNames: boolean; faceNames: boolean };
 export type Question = { tag: string; prompt: string; fig?: QFigure; choices: string[]; answer: number; explain: string };
 
-type Rnd = () => number;
-const pick = <T,>(arr: T[], rnd: Rnd): T => arr[Math.floor(rnd() * arr.length)];
-function shuffle<T>(arr: T[], rnd: Rnd): T[] {
+export type Rnd = () => number;
+export const pick = <T,>(arr: T[], rnd: Rnd): T => arr[Math.floor(rnd() * arr.length)];
+export function shuffle<T>(arr: T[], rnd: Rnd): T[] {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1));
@@ -521,17 +521,17 @@ function shuffle<T>(arr: T[], rnd: Rnd): T[] {
   return a;
 }
 // 정답 1개 + 오답들을 섞어 보기 4개(또는 그 이하)
-function choicesOf(correct: string, wrong: string[], rnd: Rnd, n = 4): { choices: string[]; answer: number } {
+export function choicesOf(correct: string, wrong: string[], rnd: Rnd, n = 4): { choices: string[]; answer: number } {
   const w = shuffle([...new Set(wrong.filter((x) => x !== correct))], rnd).slice(0, n - 1);
   const choices = shuffle([correct, ...w], rnd);
   return { choices, answer: choices.indexOf(correct) };
 }
-const OX = ["⭕ 맞아요", "❌ 틀려요"];
-const randDims = (rnd: Rnd): Dims => {
+export const OX = ["⭕ 맞아요", "❌ 틀려요"];
+export const randDims = (rnd: Rnd): Dims => {
   const vals = shuffle([2, 3, 4, 5, 6, 7, 8], rnd).slice(0, 3);
   return { a: vals[0], b: vals[1], c: vals[2] };
 };
-const STATEMENTS: [string, boolean, string][] = [
+export const STATEMENTS: [string, boolean, string][] = [
   ["정육면체는 직육면체라고 할 수 있어요.", true, "정육면체의 면인 정사각형도 직사각형이에요. 그래서 정육면체는 직육면체예요."],
   ["직육면체는 정육면체라고 할 수 있어요.", false, "직육면체의 면은 직사각형이라 정사각형이 아닐 수 있어요. 그래서 직육면체를 정육면체라고 할 수는 없어요."],
   ["직육면체의 면은 모두 직사각형이에요.", true, "직육면체는 직사각형 6개로 둘러싸인 도형이에요."],
@@ -544,7 +544,7 @@ const STATEMENTS: [string, boolean, string][] = [
   ["직육면체의 전개도에서 마주 보는 면은 모양과 크기가 같아요.", true, "접었을 때 평행한 두 면이므로 모양과 크기가 같아요."],
 ];
 
-function qCount(rnd: Rnd): Question {
+export function qCount(rnd: Rnd): Question {
   const [what, ans] = pick<[string, number]>([["면", 6], ["모서리", 12], ["꼭짓점", 8]], rnd);
   const { choices, answer } = choicesOf(`${ans}개`, ["6개", "8개", "12개", "4개", "10개"], rnd);
   return {
@@ -556,7 +556,7 @@ function qCount(rnd: Rnd): Question {
     explain: "직육면체는 면 6개, 모서리 12개, 꼭짓점 8개예요.",
   };
 }
-function qHidden(rnd: Rnd): Question {
+export function qHidden(rnd: Rnd): Question {
   const shown = rnd() < 0.5;
   const [what, vis, hid] = pick<[string, number, number]>([["면", 3, 3], ["모서리", 9, 3], ["꼭짓점", 7, 1]], rnd);
   const ans = shown ? vis : hid;
@@ -570,7 +570,7 @@ function qHidden(rnd: Rnd): Question {
     explain: "겨냥도에서 보이는 면 3개·모서리 9개·꼭짓점 7개, 보이지 않는 면 3개·모서리 3개(점선)·꼭짓점 1개예요.",
   };
 }
-function qParallel(rnd: Rnd): Question {
+export function qParallel(rnd: Rnd): Question {
   const fi = Math.floor(rnd() * 6);
   const par = parallelFace(fi);
   const { choices, answer } = choicesOf(
@@ -587,7 +587,7 @@ function qParallel(rnd: Rnd): Question {
     explain: `면 ${CFACES[fi].name}과 마주 보는 면 ${CFACES[par].name}은 아무리 늘여도 만나지 않아요. 이런 두 면을 평행하다고 해요.`,
   };
 }
-function qNotPerp(rnd: Rnd): Question {
+export function qNotPerp(rnd: Rnd): Question {
   const fi = Math.floor(rnd() * 6);
   const par = parallelFace(fi);
   const perps = shuffle(perpFaces(fi), rnd).slice(0, 3);
@@ -604,7 +604,7 @@ function qNotPerp(rnd: Rnd): Question {
 }
 // 길이를 적은 모서리: ㅁㅂ(가로) · ㅂㅅ(세로) · ㄴㅂ(높이)
 export const DIM_LABEL_EDGES = [CEDGES.findIndex((e) => e.name === "ㅁㅂ"), CEDGES.findIndex((e) => e.name === "ㅂㅅ"), CEDGES.findIndex((e) => e.name === "ㄴㅂ")];
-function qEdgeLen(rnd: Rnd): Question {
+export function qEdgeLen(rnd: Rnd): Question {
   const d = randDims(rnd);
   const cand = CEDGES.map((_, i) => i).filter((i) => !DIM_LABEL_EDGES.includes(i));
   const ei = pick(cand, rnd);
@@ -620,7 +620,7 @@ function qEdgeLen(rnd: Rnd): Question {
     explain: `직육면체에서 평행한 모서리 4개는 길이가 같아요. 모서리 ${e.name}은 ${AXIS_WORD[e.axis]} ${ans}cm인 모서리와 평행해요.`,
   };
 }
-function qEdgeSum(rnd: Rnd): Question {
+export function qEdgeSum(rnd: Rnd): Question {
   const cube = rnd() < 0.35;
   const d = cube ? (() => {
     const s = 2 + Math.floor(rnd() * 6);
@@ -642,11 +642,11 @@ function qEdgeSum(rnd: Rnd): Question {
       : `길이가 같은 모서리가 4개씩 3묶음 → (${d.a} + ${d.b} + ${d.c}) × 4 = ${ans}cm`,
   };
 }
-function qOX(rnd: Rnd): Question {
+export function qOX(rnd: Rnd): Question {
   const [s, truth, why] = pick(STATEMENTS, rnd);
   return { tag: "맞나요 틀리나요", prompt: s, choices: OX, answer: truth ? 0 : 1, explain: why };
 }
-function randomNetCells(rnd: Rnd, valid = true): Cell[] {
+export function randomNetCells(rnd: Rnd, valid = true): Cell[] {
   const base = valid ? pick(CUBE_NETS, rnd) : pick(NOT_NETS, rnd);
   const vs = cellVariants(base).filter((c) => widthOf(c) >= heightOf(c));
   return pick(vs, rnd);

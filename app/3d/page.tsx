@@ -1,9 +1,10 @@
 import SolidCanvas from "@/components/SolidCanvas";
+import { PresentRoot } from "@/components/Present";
 
 export default function ThreeD() {
   return (
-    <main className="h-[100dvh] w-full overflow-hidden">
+    <PresentRoot>
       <SolidCanvas />
-    </main>
+    </PresentRoot>
   );
 }
